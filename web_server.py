@@ -24,6 +24,7 @@ import httpx
 from openai import OpenAI
 
 import extra_tools as xt
+import model_options as mo
 import openhub_chat_gui as core
 
 WEB_DIR = core.APP_DIR / "web"
@@ -100,6 +101,28 @@ def write_log(enabled: bool, rec: dict):
             log.write(rec)
         except OSError:
             pass
+
+
+def model_mode(model: str) -> tuple[str, str]:
+    t = core.model_info(model)[0]
+    xmode = xt.mode_of(model, t)
+    if xmode:
+        return t, xmode
+    if t in ("image", "video"):
+        return t, t
+    return t, ("chat" if t in core.CHAT_TYPES else "none")
+
+
+def model_opts(model: str, d: dict) -> dict:
+    """브라우저가 보낸 설정 값을 그 모델의 설정 칸 기준으로 검사·정리."""
+    t, mode = model_mode(model)
+    return mo.clean_options(mo.option_fields(model, t, mode), d.get("options") or {})
+
+
+def with_opts(rec: dict, opts: dict) -> dict:
+    if mo.describe(opts):
+        rec["options"] = mo.describe(opts)
+    return rec
 
 
 # ---------------------------------------------------------------- 요청 처리
@@ -226,11 +249,12 @@ class Handler(BaseHTTPRequestHandler):
             t, name, provider, desc, note = core.model_info(m)
             icon, tname = core.TYPES.get(t, core.TYPES["other"])
             xmode = xt.mode_of(m, t)
+            _t, mode = model_mode(m)
             out.append({"id": m, "type": t, "icon": icon, "typeName": tname, "name": name,
                         "provider": provider, "desc": desc, "note": note,
                         "needsImage": m.lower() in ("qwen-image-edit", "wan2.2-i2v"),
-                        "mode": xmode or ("image" if t == "image" else "video" if t == "video"
-                                          else "chat" if t in core.CHAT_TYPES | {"safety"} else "none"),
+                        "mode": mode,
+                        "options": mo.option_fields(m, t, mode),
                         "modeName": xt.MODES[xmode][0] if xmode else "",
                         "hint": xt.MODES[xmode][1] if xmode else ""})
         self.send_json({"models": out})
@@ -247,7 +271,12 @@ class Handler(BaseHTTPRequestHandler):
         payload = list(d.get("history") or []) + [{"role": "user", "content": content}]
         if system:
             payload.insert(0, {"role": "system", "content": system})
-        rec = {"model": model, "type": core.model_info(model)[0], "prompt": prompt, "source": "web"}
+        opts = model_opts(model, d)
+        params = {k: opts[k] for k in ("temperature", "top_p", "max_tokens") if k in opts}
+        if opts.get("web_search") and att:
+            att = None  # 웹검색은 글만 보낸다
+            payload[-1] = {"role": "user", "content": prompt}
+        rec = with_opts({"model": model, "type": core.model_info(model)[0], "prompt": prompt, "source": "web"}, opts)
         if system:
             rec["system"] = system
         if att:
@@ -264,17 +293,26 @@ class Handler(BaseHTTPRequestHandler):
 
         reply = ""
         try:
+            if opts.get("web_search"):
+                with http_client() as http:
+                    http.headers.update({"Authorization": f"Bearer {key}"})
+                    emit({"t": "usage", **usage_info()})
+                    reply = xt.agent_chat(http, base, model, payload, params, usage.add)
+                emit({"t": "chunk", "v": reply})
+                rec["response"] = reply
+                emit({"t": "done", **usage_info()})
+                return
             client = OpenAI(base_url=base, api_key=key, http_client=http_client())
             usage.add(1)
             emit({"t": "usage", **usage_info()})
             if d.get("stream", True):
-                for chunk in client.chat.completions.create(model=model, messages=payload, stream=True):
+                for chunk in client.chat.completions.create(model=model, messages=payload, stream=True, **params):
                     if chunk.choices and chunk.choices[0].delta.content:
                         piece = chunk.choices[0].delta.content
                         reply += piece
                         emit({"t": "chunk", "v": piece})
             else:
-                resp = client.chat.completions.create(model=model, messages=payload)
+                resp = client.chat.completions.create(model=model, messages=payload, **params)
                 reply = resp.choices[0].message.content or ""
                 emit({"t": "chunk", "v": reply})
             rec["response"] = reply
@@ -298,34 +336,28 @@ class Handler(BaseHTTPRequestHandler):
         key, base = self.key_base()
         if not key:
             return self.send_json({"error": "API 키가 없습니다."}, 400)
-        model, prompt, size = d.get("model", ""), d.get("prompt", ""), d.get("size") or "1024x1024"
+        model, prompt = d.get("model", ""), d.get("prompt", "")
         att = d.get("attachment")
-        rec = {"model": model, "type": "image", "prompt": prompt, "size": size, "source": "web"}
+        opts = model_opts(model, d)
+        rec = with_opts({"model": model, "type": "image", "prompt": prompt,
+                         "size": opts.get("size", "1024x1024"), "source": "web"}, opts)
         if att:
             rec["attachment"] = att.get("name", "")
         try:
             with http_client() as http:
-                client = OpenAI(base_url=base, api_key=key, http_client=http)
-                usage.add(1)
-                if att:
-                    raw, mime = data_url_to_bytes(att["dataUrl"])
-                    r = client.images.edit(model=model, image=(att.get("name") or "image.png", raw, mime),
-                                           prompt=prompt, size=size, response_format="b64_json")
-                else:
-                    r = client.images.generate(model=model, prompt=prompt, size=size, response_format="b64_json")
+                http.headers.update({"Authorization": f"Bearer {key}"})
+                items, info = xt.image_generate(http, base, model, prompt, opts,
+                                                att["dataUrl"] if att else None, usage.add)
+                rec.update(info)
                 files = []
-                for i, item in enumerate(r.data or []):
-                    if getattr(item, "b64_json", None):
-                        data = base64.b64decode(item.b64_json)
-                    elif getattr(item, "url", None):
-                        data = download(item.url, key, base, http)
-                    else:
-                        continue
+                for i, (kind, val) in enumerate(items):
+                    data = base64.b64decode(val) if kind == "b64" else download(val, key, base, http)
                     files.append(save_output(data, "image", ".png", i))
             rec["files"] = [str(f) for f in files]
             if not files:
                 raise RuntimeError("응답에 이미지가 없습니다.")
-            self.send_json({"files": [file_entry(f, "image") for f in files], **usage_info()})
+            self.send_json({"files": [file_entry(f, "image") for f in files], "promptEn": info.get("prompt_en"),
+                            **usage_info()})
         except Exception as e:  # noqa: BLE001
             rec["error"] = str(e)
             self.send_json({"error": f"이미지 생성 실패: {e}", **usage_info()}, 502)
@@ -339,10 +371,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "API 키가 없습니다."}, 400)
         model, prompt, att = d.get("model", ""), (d.get("prompt") or "").strip(), d.get("attachment")
         mode = xt.mode_of(model, core.model_info(model)[0])
+        opts = model_opts(model, d)
         if not mode:
             return self.send_json({"error": "이 모델은 음성·임베딩·리랭크·개인정보 모델이 아닙니다."}, 400)
-        rec = {"model": model, "type": core.model_info(model)[0], "mode": mode,
-               "prompt": prompt, "source": "web"}
+        rec = with_opts({"model": model, "type": core.model_info(model)[0], "mode": mode,
+                         "prompt": prompt, "source": "web"}, opts)
         try:
             with http_client() as http:
                 http.headers.update({"Authorization": f"Bearer {key}"})
@@ -350,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == "tts":
                     if not prompt:
                         raise ValueError("읽어 줄 글을 입력하세요.")
-                    rec["speed"] = xt.clamp_speed(d.get("speed", 1.0))
+                    rec["speed"] = opts.get("speed", 1.0)
                     path = save_output(xt.tts(http, base, model, prompt, count, rec["speed"]), "audio", ".wav", 0)
                     rec["files"] = [str(path)]
                     return self.send_json({"files": [file_entry(path, "audio")], **usage_info()})
@@ -362,16 +395,16 @@ class Handler(BaseHTTPRequestHandler):
                     rec["attachment"] = name
                     if not rec["prompt"]:
                         rec["prompt"] = f"(음성 받아 적기: {name})"
-                    lang = d.get("language") or ""
-                    if lang not in xt.STT_LANGS.values():
-                        raise ValueError("지원하지 않는 언어 값입니다.")
+                    lang = opts.get("language", "")
                     md, extra = xt.stt(http, base, model, name, raw, mime, count, lang)
                 elif not prompt:
                     raise ValueError(xt.MODES[mode][1])
                 elif mode == "embed":
                     md, extra = xt.embed(http, base, model, prompt, count)
                 elif mode == "rerank":
-                    md, extra = xt.rerank(http, base, model, prompt, count)
+                    md, extra = xt.rerank(http, base, model, prompt, count, opts.get("top_n"))
+                elif mode == "moderate":
+                    md, extra = xt.moderate(http, base, model, prompt, opts.get("risk", "harm"), count)
                 else:
                     md, extra = xt.pii(http, base, prompt, count)
                 rec.update(extra)
@@ -391,10 +424,11 @@ class Handler(BaseHTTPRequestHandler):
         if not key:
             return self.send_json({"error": "API 키가 없습니다."}, 400)
         model, prompt, att = d.get("model", ""), d.get("prompt", ""), d.get("attachment")
-        body = {"model": model, "prompt": prompt}
-        if att:
-            body["image"] = att["dataUrl"]
-        rec = {"model": model, "type": "video", "prompt": prompt, "source": "web"}
+        opts = model_opts(model, d)
+        body = xt.video_body(model, prompt, opts, att["dataUrl"] if att else None)
+        rec = with_opts({"model": model, "type": "video", "prompt": prompt, "source": "web"}, opts)
+        if "length" in body:
+            rec["frames"] = body["length"]
         if att:
             rec["attachment"] = att.get("name", "")
         try:

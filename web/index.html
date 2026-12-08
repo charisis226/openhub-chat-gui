@@ -54,6 +54,12 @@
                  border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .bar .grow { flex: 1; min-width: 120px; }
+  #optBar { gap: 6px 12px; font-size: 13px; }
+  #optBar .opt-head { color: var(--muted); }
+  #optBar label { display: inline-flex; align-items: center; gap: 4px; cursor: help; }
+  #optBar input[type=number] { width: 5.5em; }
+  #optBar input[type=text] { width: 14em; }
+  #optBar .opt-none { color: var(--muted); }
   #modelInput { width: 240px; }
   #modeText { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fontctl { display: inline-flex; align-items: center; gap: 4px; }
@@ -68,7 +74,7 @@
   .msg .body { white-space: pre-wrap; word-break: break-word; }
   .msg .tools button { font-size: 12px; padding: 1px 7px; color: var(--muted); }
   .msg .err { color: var(--err); white-space: pre-wrap; }
-  .msg .note { color: var(--muted); font-size: .9em; }
+  .msg .note { color: var(--muted); font-size: .9em; white-space: pre-wrap; }
   .media { margin-top: 8px; display: inline-block; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }
   .media img { max-width: min(480px, 100%); border-radius: 6px; display: block; cursor: zoom-in; }
   .media video { max-width: min(560px, 100%); border-radius: 6px; display: block; }
@@ -210,20 +216,8 @@
     <div class="bar">
       <span>시스템 프롬프트</span>
       <input id="system" type="text" class="grow" placeholder="(선택) 예: 항상 한국어로 짧게 답해줘">
-      <span>이미지 크기</span>
-      <select id="imgSize">
-        <option>512x512</option><option>768x768</option><option selected>1024x1024</option>
-        <option>1024x768</option><option>768x1024</option><option>1280x720</option>
-      </select>
-      <span title="글 → 음성 모델에만 쓰입니다 (0.5 ~ 2.0)">음성 속도</span>
-      <input id="ttsSpeed" type="number" min="0.5" max="2" step="0.1" value="1.0" style="width:4.5em">
-      <span title="음성 → 글(whisper) 모델에만 쓰입니다">받아 적기 언어</span>
-      <select id="sttLang">
-        <option value="" selected>자동</option><option value="ko">한국어</option><option value="en">영어</option>
-        <option value="ja">일본어</option><option value="zh">중국어</option><option value="fr">프랑스어</option>
-        <option value="de">독일어</option><option value="es">스페인어</option>
-      </select>
     </div>
+    <div class="bar" id="optBar"></div>
 
     <div id="chat"></div>
 
@@ -402,7 +396,66 @@ function renderModels() {
 }
 
 function selectModel(id) { $("#modelInput").value = id; onModelChange(); }
-const EXTRA_MODES = ["tts", "stt", "embed", "rerank", "pii"];
+const EXTRA_MODES = ["tts", "stt", "embed", "rerank", "pii", "moderate"];
+
+// ---------------------------------------------------------------- 모델별 설정 칸 (Hub Playground 옵션)
+state.optSaved = JSON.parse(localStorage.getItem("modelOptions") || "{}");
+let optSig = null, optMode = "";
+// 값은 모드별로 따로 기억한다 (이미지의 '제외할 요소'가 영상 칸으로 넘어가지 않게)
+function saveOptValues() {
+  document.querySelectorAll("#optBar [data-key]").forEach(el => {
+    state.optSaved[optMode + ":" + el.dataset.key] = el.type === "checkbox" ? el.checked : el.value;
+  });
+  localStorage.setItem("modelOptions", JSON.stringify(state.optSaved));
+}
+function renderOptions(m) {
+  const fields = (m && m.options) || [];
+  const sig = (m ? m.mode + "|" + (["image", "video"].includes(m.mode) ? m.id.toLowerCase() : "") : "") + "|" + fields.map(f => f.key).join(",");
+  if (sig === optSig) return;
+  if (optSig !== null) saveOptValues();
+  optSig = sig; optMode = m ? m.mode : "";
+  const bar = $("#optBar"); bar.innerHTML = "";
+  const head = document.createElement("span"); head.className = "opt-head"; head.textContent = "⚙ 설정"; bar.append(head);
+  if (!fields.length) {
+    const n = document.createElement("span"); n.className = "opt-none";
+    n.textContent = m && m.id ? "이 모델은 따로 고를 설정이 없습니다." : "모델을 고르면 설정 칸이 나옵니다.";
+    bar.append(n); return;
+  }
+  for (const f of fields) {
+    const lab = document.createElement("label"); lab.title = f.hint || "";
+    const saved = state.optSaved[optMode + ":" + f.key];
+    let input;
+    if (f.kind === "bool") {
+      input = document.createElement("input"); input.type = "checkbox";
+      input.checked = saved !== undefined ? !!saved : !!f.default;
+      lab.append(input, document.createTextNode(f.label));
+    } else {
+      if (f.kind === "choice") {
+        input = document.createElement("select");
+        f.choices.forEach(([v, t]) => input.append(new Option(t, v)));
+        const vals = f.choices.map(c => c[0]);
+        input.value = saved !== undefined && vals.includes(saved) ? saved : (f.default ?? "");
+      } else if (f.kind === "number" || f.kind === "int") {
+        input = document.createElement("input"); input.type = "number";
+        input.min = f.min; input.max = f.max; input.step = f.kind === "int" ? (f.step || 1) : f.step;
+        input.placeholder = "기본";
+        input.value = saved !== undefined ? saved : (f.default ?? "");
+      } else {
+        input = document.createElement("input"); input.type = "text";
+        input.value = saved !== undefined ? saved : (f.default ?? "");
+      }
+      lab.append(document.createTextNode(f.label), input);
+    }
+    input.dataset.key = f.key;
+    input.addEventListener("change", saveOptValues);
+    bar.append(lab);
+  }
+}
+function getOptions() {
+  const o = {};
+  document.querySelectorAll("#optBar [data-key]").forEach(el => { o[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value; });
+  return o;
+}
 const AUDIO_EXT = /\.(wav|mp3|flac|m4a|ogg|webm|aac|mp4)$/i;
 function onModelChange() {
   const id = $("#modelInput").value.trim(), m = modelOf(id);
@@ -414,6 +467,7 @@ function onModelChange() {
   else if (EXTRA_MODES.includes(m.mode)) t.textContent = `${typeLabel(m)} · ${m.modeName} — ${m.hint}`;
   else t.textContent = `${typeLabel(m)} · 이 화면에서는 미지원`;
   t.title = t.textContent;
+  renderOptions(id ? m : null);
   document.querySelectorAll("#modelList li").forEach(li => li.classList.toggle("sel", $(".mid", li).textContent === id));
 }
 $("#modelInput").addEventListener("input", onModelChange);
@@ -525,7 +579,7 @@ const SEND_LABEL = $("#sendBtn").innerHTML;
 function turnStart(bot, model, kind) {
   const msg = { image: "이미지를 만드는 중", video: "영상을 만드는 중", tts: "음성을 만드는 중",
                 stt: "음성을 받아 적는 중", embed: "임베딩을 계산하는 중", rerank: "순위를 매기는 중",
-                pii: "개인정보를 찾는 중" }[kind] || "답변을 기다리는 중";
+                pii: "개인정보를 찾는 중", moderate: "안전 검사 중" }[kind] || "답변을 기다리는 중";
   const p = document.createElement("div"); p.className = "pending";
   p.innerHTML = `<span class="spinner"></span><span class="dots"></span><span class="sec"></span>`;
   p.children[1].textContent = msg;
@@ -579,7 +633,9 @@ async function send() {
   if (state.usage && state.usage.used >= state.usage.limit &&
       !confirm(`오늘 이미 ${state.usage.used}번 호출했습니다 (한도 ${state.usage.limit}건). 그래도 보낼까요?`)) return;
 
-  const att = EXTRA_MODES.includes(m.mode) && m.mode !== "stt" ? null : state.attachment, log = $("#logOn").checked;
+  const opts = getOptions();
+  const noAtt = (EXTRA_MODES.includes(m.mode) && m.mode !== "stt") || (m.mode === "chat" && opts.web_search);
+  const att = noAtt ? null : state.attachment, log = $("#logOn").checked;
   $("#prompt").value = "";
   if (text) rememberPrompt(text);
   addUserMsg(text2, modelId, att?.name);
@@ -588,10 +644,10 @@ async function send() {
   const turn = turnStart(bot, modelId, m.mode);
   let ok = true;
   try {
-    if (m.mode === "image") await doImage(bot, modelId, text, att, log);
-    else if (m.mode === "video") await doVideo(bot, modelId, text, att, log, turn);
-    else if (EXTRA_MODES.includes(m.mode)) await doExtra(bot, modelId, m.mode, text, att, log);
-    else ok = await doChat(bot, modelId, text, att, log, turn);
+    if (m.mode === "image") await doImage(bot, modelId, text, att, log, opts);
+    else if (m.mode === "video") await doVideo(bot, modelId, text, att, log, turn, opts);
+    else if (EXTRA_MODES.includes(m.mode)) await doExtra(bot, modelId, m.mode, text, att, log, opts);
+    else ok = await doChat(bot, modelId, text, att, log, turn, opts);
   } catch (e) {
     ok = false;
     botError(bot, e.message);
@@ -615,9 +671,10 @@ document.addEventListener("click", e => {
   if (b) copyText(b.closest(".md-code").querySelector("pre").textContent, "코드를 복사했습니다.");
 });
 
-async function doChat(bot, model, text, att, log, turn) {
+async function doChat(bot, model, text, att, log, turn, options) {
   const body = { model, prompt: text, history: state.history, system: $("#system").value,
-                 stream: $("#stream").checked, attachment: att, log };
+                 stream: $("#stream").checked, attachment: att, log, options };
+  if (options && options.web_search) turn.msg = "웹을 검색하며 답을 만드는 중";
   const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || `HTTP ${r.status}`); }
   const reader = r.body.getReader(), dec = new TextDecoder();
@@ -646,24 +703,23 @@ async function doChat(bot, model, text, att, log, turn) {
   return !failed;
 }
 
-async function doImage(bot, model, text, att, log) {
+async function doImage(bot, model, text, att, log, options) {
   $(".body", bot).classList.remove("cursor");
   const note = botNote(bot, "이미지를 만드는 중입니다...");
   try {
-    const d = await api("/api/image", { method: "POST", body: JSON.stringify({ model, prompt: text, size: $("#imgSize").value, attachment: att, log }) });
+    const d = await api("/api/image", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log, options }) });
     showUsage(d);
-    note.textContent = `이미지 ${d.files.length}개 생성 · outputs 폴더에 저장됨`;
+    note.textContent = `이미지 ${d.files.length}개 생성 · outputs 폴더에 저장됨` + (d.promptEn ? `\n(영문 번역: ${d.promptEn})` : "");
     d.files.forEach(f => botMedia(bot, f));
     setStatus("이미지 생성 완료");
   } catch (e) { note.remove(); api("/api/usage").then(showUsage).catch(() => {}); throw e; }
 }
 
-async function doExtra(bot, model, mode, text, att, log) {
+async function doExtra(bot, model, mode, text, att, log, options) {
   const out = $(".body", bot);
   out.classList.remove("cursor");
   try {
-    const d = await api("/api/extra", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log,
-      speed: parseFloat($("#ttsSpeed").value) || 1, language: $("#sttLang").value }) });
+    const d = await api("/api/extra", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log, options }) });
     showUsage(d);
     if (d.files) {
       botNote(bot, "음성을 만들었습니다 · outputs 폴더에 저장됨");
@@ -676,9 +732,9 @@ async function doExtra(bot, model, mode, text, att, log) {
   } catch (e) { api("/api/usage").then(showUsage).catch(() => {}); throw e; }
 }
 
-async function doVideo(bot, model, text, att, log, turn) {
+async function doVideo(bot, model, text, att, log, turn, options) {
   $(".body", bot).classList.remove("cursor");
-  const start = await api("/api/video", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log }) })
+  const start = await api("/api/video", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log, options }) })
     .catch(e => { api("/api/usage").then(showUsage).catch(() => {}); throw e; });
   showUsage(start);
   const note = botNote(bot, `영상 작업을 등록했습니다 (job: ${start.job_id}). 완료될 때까지 기다립니다...`);

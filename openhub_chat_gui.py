@@ -28,6 +28,7 @@ import httpx
 from openai import OpenAI
 
 import extra_tools as xt
+import model_options as mo
 from markdown_tk import MarkdownFonts, MarkdownRenderer
 
 try:
@@ -92,8 +93,8 @@ CATALOG = {
     "qwen3-embedding-4b": ("embed", "Qwen3 Embedding 4B", "Qwen", "글이나 자료를 서로 비교·검색하기 쉽게 정리해 줍니다.", "한 줄에 문장 하나씩 보내면 벡터 길이와 문장끼리의 유사도를 보여 줍니다."),
     "bge-reranker-v2-m3": ("rerank", "BGE Reranker v2-M3", "BAAI", "찾아 온 글 중 질문에 더 잘 맞는 것을 앞에 올려 줍니다.", "첫 줄은 질문, 다음 줄부터 문서를 넣으면 잘 맞는 순서로 정렬합니다."),
     "bge-reranker-v2-m3-ko": ("rerank", "BGE Reranker V2 M3 Ko", "BAAI", "검색 결과 중 질문에 더 잘 맞는 것을 골라 줍니다.", "첫 줄은 질문, 다음 줄부터 문서를 넣으면 잘 맞는 순서로 정렬합니다."),
-    "granite-guardian-3.1-8b": ("safety", "Granite Guardian 3.1 8B", "IBM", "대화 내용이 위험한지 살펴 안전한 이용을 돕습니다.", "채팅으로 보내면 위험 여부 판정이 돌아옵니다."),
-    "nemotron-safety-4b": ("safety", "Nemotron Safety 4B", "Nemotron", "글이나 이미지가 위험한 내용인지 살펴봅니다. 콘텐츠 검사용.", "채팅으로 보내면 위험 여부 판정이 돌아옵니다."),
+    "granite-guardian-3.1-8b": ("safety", "Granite Guardian 3.1 8B", "IBM", "대화 내용이 위험한지 살펴 안전한 이용을 돕습니다.", "글을 보내면 고른 검사 기준(유해·폭력·탈옥 등)으로 위험 여부를 판정합니다."),
+    "nemotron-safety-4b": ("safety", "Nemotron Safety 4B", "Nemotron", "글이나 이미지가 위험한 내용인지 살펴봅니다. 콘텐츠 검사용.", "글을 보내면 고른 검사 기준(유해·폭력·탈옥 등)으로 위험 여부를 판정합니다."),
     "pii-ko": ("safety", "PII Ko", "PII", "글 속 이름·연락처 같은 민감한 정보를 찾아 보호합니다.", "글을 보내면 찾은 개인정보와 가린 글을 보여 줍니다 (호출 2건)."),
 }
 
@@ -533,18 +534,14 @@ class ChatApp:
         ttk.Label(opt, text="시스템 프롬프트").pack(side="left")
         self.system_prompt = tk.StringVar()
         ttk.Entry(opt, textvariable=self.system_prompt).pack(side="left", fill="x", expand=True, padx=6)
-        ttk.Label(opt, text="이미지 크기").pack(side="left")
-        self.size_var = tk.StringVar(value="1024x1024")
-        ttk.Combobox(opt, textvariable=self.size_var, width=10,
-                     values=["512x512", "768x768", "1024x1024", "1024x768", "768x1024", "1280x720"]).pack(side="left", padx=4)
-        ttk.Label(opt, text="음성 속도").pack(side="left", padx=(8, 0))
-        self.speed_var = tk.StringVar(value="1.0")
-        ttk.Spinbox(opt, textvariable=self.speed_var, from_=xt.SPEED_MIN, to=xt.SPEED_MAX, increment=0.1,
-                    width=4, format="%.1f").pack(side="left", padx=4)
-        ttk.Label(opt, text="받아 적기 언어").pack(side="left", padx=(8, 0))
-        self.stt_lang_var = tk.StringVar(value="자동")
-        ttk.Combobox(opt, textvariable=self.stt_lang_var, width=7, state="readonly",
-                     values=list(xt.STT_LANGS)).pack(side="left", padx=4)
+
+        # 모델별 설정 칸 (모델을 바꾸면 다시 그림). 값은 칸 이름별로 기억해 두었다가 다시 채운다.
+        self.opt_frame = ttk.Frame(right)
+        self.opt_frame.pack(fill="x", padx=6, pady=(0, 2))
+        self.opt_vars: dict = {}
+        self.opt_saved: dict = {}
+        self.opt_fields: list = []
+        self._opt_sig = None
 
         size = int(load_prefs().get("font_size", 10))
         self.chat_font = tkfont.Font(family="Malgun Gothic", size=size)
@@ -608,7 +605,85 @@ class ChatApp:
         if self.tree.identify_column(event.x) == "#2":  # ⓘ 칸
             self.show_model_info(item)
 
+    def _model_mode(self, model: str) -> tuple[str, str]:
+        """(모델 유형, 화면 모드) — 모드: chat/image/video/tts/stt/embed/rerank/pii/moderate/none"""
+        t = model_info(model)[0]
+        xmode = xt.mode_of(model, t)
+        if xmode:
+            return t, xmode
+        if t in ("image", "video"):
+            return t, t
+        return t, ("chat" if t in CHAT_TYPES else "none")
+
+    def _save_opt_values(self):
+        """지금 값을 기억 (모드별로 따로: 이미지의 '제외할 요소'가 영상 칸으로 넘어가지 않게)."""
+        mode = self._opt_sig[0] if self._opt_sig else ""
+        for k, (var, _f) in self.opt_vars.items():
+            try:
+                self.opt_saved[f"{mode}:{k}"] = var.get()
+            except tk.TclError:
+                pass
+
+    def _build_options(self):
+        """고른 모델에 맞는 설정 칸을 그린다 (Hub Playground의 옵션)."""
+        model = self.model_var.get().strip()
+        t, mode = self._model_mode(model) if model else ("", "none")
+        fields = mo.option_fields(model, t, mode) if model else []
+        sig = (mode, model.lower() if mode == "video" or mode == "image" else "", tuple(f["key"] for f in fields))
+        if sig == self._opt_sig:
+            return
+        self._save_opt_values()
+        self._opt_sig = sig
+        for w in self.opt_frame.winfo_children():
+            w.destroy()
+        self.opt_vars, self.opt_fields = {}, fields
+        ttk.Label(self.opt_frame, text="⚙ 설정", foreground="#555").pack(side="left", padx=(0, 6))
+        if not fields:
+            ttk.Label(self.opt_frame, text="이 모델은 따로 고를 설정이 없습니다.", foreground="gray").pack(side="left")
+            return
+        for f in fields:
+            k, kind = f["key"], f["kind"]
+            saved = self.opt_saved.get(f"{mode}:{k}")
+            if kind == "bool":
+                var = tk.BooleanVar(value=bool(saved) if saved is not None else bool(f["default"]))
+                w = ttk.Checkbutton(self.opt_frame, text=f["label"], variable=var)
+                w.pack(side="left", padx=(0, 10))
+            else:
+                ttk.Label(self.opt_frame, text=f["label"]).pack(side="left")
+                if kind == "choice":
+                    labels = [c[1] for c in f["choices"]]
+                    by_val = {c[0]: c[1] for c in f["choices"]}
+                    cur = by_val.get(saved, None) if saved is not None else None
+                    if cur is None and saved in labels:
+                        cur = saved
+                    var = tk.StringVar(value=cur or by_val.get(f["default"] or "", labels[0]))
+                    w = ttk.Combobox(self.opt_frame, textvariable=var, values=labels, state="readonly",
+                                     width=f.get("width", 10))
+                elif kind in ("number", "int"):
+                    d = f["default"]
+                    var = tk.StringVar(value=str(saved) if saved not in (None,) else ("" if d is None else str(d)))
+                    w = ttk.Spinbox(self.opt_frame, textvariable=var, from_=f["min"], to=f["max"],
+                                    increment=f["step"], width=f.get("width", 6))
+                else:
+                    var = tk.StringVar(value=saved if saved is not None else (f["default"] or ""))
+                    w = ttk.Entry(self.opt_frame, textvariable=var, width=f.get("width", 16))
+                w.pack(side="left", padx=(3, 10))
+            if f.get("hint"):
+                Tooltip(w, f["hint"])
+            self.opt_vars[k] = (var, f)
+
+    def _collect_options(self) -> dict:
+        """화면 값 → API에 넘길 값 (메인 스레드에서 호출)."""
+        raw = {}
+        for k, (var, f) in self.opt_vars.items():
+            v = var.get()
+            if f["kind"] == "choice":
+                v = next((c[0] for c in f["choices"] if c[1] == v), v)
+            raw[k] = v
+        return mo.clean_options(self.opt_fields, raw)
+
     def _on_model_change(self):
+        self._build_options()
         t = model_info(self.model_var.get().strip())[0] if self.model_var.get().strip() else None
         if t is None:
             self.mode_label.configure(text="")
@@ -690,7 +765,7 @@ class ChatApp:
         self._turn = {"start": time.time(), "model": model, "kind": kind, "error": False, "frame": 0,
                       "msg": {"image": "이미지 만드는 중", "video": "영상 만드는 중", "tts": "음성 만드는 중",
                               "stt": "받아 적는 중", "embed": "임베딩 계산 중", "rerank": "순위 매기는 중",
-                              "pii": "개인정보 찾는 중"}.get(kind, "답변 받는 중")}
+                              "pii": "개인정보 찾는 중", "moderate": "안전 검사 중"}.get(kind, "답변 받는 중")}
         self.send_btn.configure(text="응답 중…")
         self.chat_view.mark_set("ans_start", "end-1c")
         self.chat_view.mark_gravity("ans_start", "left")
@@ -1088,7 +1163,7 @@ class ChatApp:
             return
         t = model_info(model)[0]
         xmode = xt.mode_of(model, t)
-        if not xmode and t not in CHAT_TYPES | {"image", "video", "safety"}:
+        if not xmode and t not in CHAT_TYPES | {"image", "video"}:
             messagebox.showinfo("미지원 모델", f"{type_label(t)} 모델은 이 화면에서 대화/생성을 지원하지 않습니다.\nⓘ 버튼으로 설명을 확인하세요.")
             return
         if xmode == "stt":
@@ -1125,16 +1200,20 @@ class ChatApp:
         else:
             target = self._work_chat
         # Tk 변수는 메인 스레드에서만 읽는다
+        self._build_options()  # 혹시 모델 칸을 직접 고친 직후라도 맞는 설정을 쓰도록
+        mopts = self._collect_options()
         self._opts = {"stream": self.stream_var.get(), "system": self.system_prompt.get().strip(),
-                      "size": self.size_var.get().strip() or "1024x1024", "log": self.log_var.get(),
-                      "speed": xt.clamp_speed(self.speed_var.get()),
-                      "language": xt.STT_LANGS.get(self.stt_lang_var.get(), "")}
+                      "log": self.log_var.get(), "model": mopts}
         attachment = self.attachment
         rec = {"model": model, "type": t, "prompt": text}
+        if mo.describe(mopts):
+            rec["options"] = mo.describe(mopts)
         if xmode:
             rec["mode"] = xmode
             if xmode != "stt":
                 attachment = None  # 음성 받아 적기 외에는 첨부를 쓰지 않는다
+        if target is self._work_chat and mopts.get("web_search") and attachment:
+            attachment = None  # 웹검색은 글만 보낸다
         if self._opts["system"] and target is self._work_chat:
             rec["system"] = self._opts["system"]
         if attachment:
@@ -1174,18 +1253,34 @@ class ChatApp:
         payload = list(self.messages) + [user_msg]
         if opts["system"]:
             payload.insert(0, {"role": "system", "content": opts["system"]})
-        client = OpenAI(base_url=base, api_key=key, http_client=self._http_client())
+        mo_ = opts["model"]
+        params = {k: mo_[k] for k in ("temperature", "top_p", "max_tokens") if k in mo_}
         reply = ""
+        if mo_.get("web_search"):
+            try:
+                with self._http_client() as http:
+                    http.headers.update({"Authorization": f"Bearer {key}"})
+                    count = lambda n: [self._count_call() for _ in range(n)]  # noqa: E731
+                    reply = xt.agent_chat(http, base, model, payload, params, count)
+                rec["response"] = reply
+                self.events.put(("reply", ({"role": "user", "content": text}, reply)))
+            except Exception as e:  # noqa: BLE001
+                rec["error"] = str(e)
+                self.events.put(("chat_error", f"웹검색 실패: {e}"))
+            finally:
+                self._finish(rec)
+            return
+        client = OpenAI(base_url=base, api_key=key, http_client=self._http_client())
         try:
             self._count_call()
             if opts["stream"]:
-                for chunk in client.chat.completions.create(model=model, messages=payload, stream=True):
+                for chunk in client.chat.completions.create(model=model, messages=payload, stream=True, **params):
                     if chunk.choices and chunk.choices[0].delta.content:
                         piece = chunk.choices[0].delta.content
                         reply += piece
                         self.events.put(("chunk", piece))
             else:
-                resp = client.chat.completions.create(model=model, messages=payload)
+                resp = client.chat.completions.create(model=model, messages=payload, **params)
                 reply = resp.choices[0].message.content or ""
                 self.events.put(("chunk", reply))
             rec["response"] = reply
@@ -1200,26 +1295,21 @@ class ChatApp:
 
     # -- 이미지
     def _work_image(self, key, base, model, text, attachment, rec):
-        client = OpenAI(base_url=base, api_key=key, http_client=self._http_client())
-        size = self._opts["size"]
-        rec["size"] = size
+        mopts = self._opts["model"]
+        rec["size"] = mopts.get("size", "1024x1024")
         try:
             self.events.put(("chunk", "이미지를 만드는 중입니다...\n"))
-            self._count_call()
-            if attachment:
-                with open(attachment, "rb") as f:
-                    r = client.images.edit(model=model, image=f, prompt=text, size=size,
-                                           response_format="b64_json")
-            else:
-                r = client.images.generate(model=model, prompt=text, size=size, response_format="b64_json")
+            count = lambda n: [self._count_call() for _ in range(n)]  # noqa: E731
+            with self._http_client() as http:
+                http.headers.update({"Authorization": f"Bearer {key}"})
+                ref = file_to_data_url(attachment) if attachment else None
+                items, info = xt.image_generate(http, base, model, text, mopts, ref, count)
+            rec.update(info)
+            if info.get("prompt_en"):
+                self.events.put(("chunk", f"(영문 번역: {info['prompt_en']})\n"))
             files = []
-            for i, d in enumerate(r.data or []):
-                if getattr(d, "b64_json", None):
-                    data = base64.b64decode(d.b64_json)
-                elif getattr(d, "url", None):
-                    data = self._download(d.url, key, base)
-                else:
-                    continue
+            for i, (kind, val) in enumerate(items):
+                data = base64.b64decode(val) if kind == "b64" else self._download(val, key, base)
                 path = self._save_output(data, "image", ".png", i)
                 self.events.put(("media", (path, "image")))
                 files.append(str(path))
@@ -1238,9 +1328,9 @@ class ChatApp:
     # -- 영상 (작업 등록 → 폴링 → 다운로드)
     def _work_video(self, key, base, model, text, attachment, rec):
         headers = {"Authorization": f"Bearer {key}"}
-        body = {"model": model, "prompt": text}
-        if attachment:
-            body["image"] = file_to_data_url(attachment)
+        body = xt.video_body(model, text, self._opts["model"], file_to_data_url(attachment) if attachment else None)
+        if "length" in body:
+            rec["frames"] = body["length"]
         try:
             with self._http_client() as http:
                 http.headers.update(headers)
@@ -1306,8 +1396,9 @@ class ChatApp:
             with self._http_client() as http:
                 http.headers.update({"Authorization": f"Bearer {key}"})
                 if mode == "tts":
-                    rec["speed"] = self._opts["speed"]
-                    data = xt.tts(http, base, model, text, count, self._opts["speed"])
+                    speed = self._opts["model"].get("speed", 1.0)
+                    rec["speed"] = speed
+                    data = xt.tts(http, base, model, text, count, speed)
                     path = self._save_output(data, "audio", ".wav", 0)
                     rec["files"] = [str(path)]
                     self.events.put(("media", (path, "audio")))
@@ -1316,11 +1407,14 @@ class ChatApp:
                 if mode == "stt":
                     p = Path(attachment)
                     md, extra = xt.stt(http, base, model, p.name, p.read_bytes(),
-                                       mimetypes.guess_type(p.name)[0] or "", count, self._opts["language"])
+                                       mimetypes.guess_type(p.name)[0] or "", count,
+                                       self._opts["model"].get("language", ""))
                 elif mode == "embed":
                     md, extra = xt.embed(http, base, model, text, count)
                 elif mode == "rerank":
-                    md, extra = xt.rerank(http, base, model, text, count)
+                    md, extra = xt.rerank(http, base, model, text, count, self._opts["model"].get("top_n"))
+                elif mode == "moderate":
+                    md, extra = xt.moderate(http, base, model, text, self._opts["model"].get("risk", "harm"), count)
                 else:
                     md, extra = xt.pii(http, base, text, count)
                 rec.update(extra)
@@ -1421,6 +1515,39 @@ class ChatApp:
         except queue.Empty:
             pass
         self.root.after(50, self._poll_events)
+
+
+class Tooltip:
+    """마우스를 올리면 잠깐 설명을 띄운다."""
+
+    def __init__(self, widget, text: str):
+        self.widget, self.text, self.tip, self.job = widget, text, None, None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._hide()
+        self.job = self.widget.after(450, self._show)
+
+    def _show(self):
+        if self.tip or not self.widget.winfo_exists():
+            return
+        x = self.widget.winfo_rootx()
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self.tip, text=self.text, justify="left", wraplength=360, background="#ffffe8",
+                 relief="solid", borderwidth=1, font=("Malgun Gothic", 9), padx=6, pady=3).pack()
+
+    def _hide(self, _e=None):
+        if self.job:
+            self.widget.after_cancel(self.job)
+            self.job = None
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
 
 
 def open_path_url(url: str):

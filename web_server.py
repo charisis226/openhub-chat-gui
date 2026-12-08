@@ -350,7 +350,8 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == "tts":
                     if not prompt:
                         raise ValueError("읽어 줄 글을 입력하세요.")
-                    path = save_output(xt.tts(http, base, model, prompt, count), "audio", ".wav", 0)
+                    rec["speed"] = xt.clamp_speed(d.get("speed", 1.0))
+                    path = save_output(xt.tts(http, base, model, prompt, count, rec["speed"]), "audio", ".wav", 0)
                     rec["files"] = [str(path)]
                     return self.send_json({"files": [file_entry(path, "audio")], **usage_info()})
                 if mode == "stt":
@@ -361,7 +362,10 @@ class Handler(BaseHTTPRequestHandler):
                     rec["attachment"] = name
                     if not rec["prompt"]:
                         rec["prompt"] = f"(음성 받아 적기: {name})"
-                    md, extra = xt.stt(http, base, model, name, raw, mime, count)
+                    lang = d.get("language") or ""
+                    if lang not in xt.STT_LANGS.values():
+                        raise ValueError("지원하지 않는 언어 값입니다.")
+                    md, extra = xt.stt(http, base, model, name, raw, mime, count, lang)
                 elif not prompt:
                     raise ValueError(xt.MODES[mode][1])
                 elif mode == "embed":

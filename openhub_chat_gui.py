@@ -537,6 +537,14 @@ class ChatApp:
         self.size_var = tk.StringVar(value="1024x1024")
         ttk.Combobox(opt, textvariable=self.size_var, width=10,
                      values=["512x512", "768x768", "1024x1024", "1024x768", "768x1024", "1280x720"]).pack(side="left", padx=4)
+        ttk.Label(opt, text="음성 속도").pack(side="left", padx=(8, 0))
+        self.speed_var = tk.StringVar(value="1.0")
+        ttk.Spinbox(opt, textvariable=self.speed_var, from_=xt.SPEED_MIN, to=xt.SPEED_MAX, increment=0.1,
+                    width=4, format="%.1f").pack(side="left", padx=4)
+        ttk.Label(opt, text="받아 적기 언어").pack(side="left", padx=(8, 0))
+        self.stt_lang_var = tk.StringVar(value="자동")
+        ttk.Combobox(opt, textvariable=self.stt_lang_var, width=7, state="readonly",
+                     values=list(xt.STT_LANGS)).pack(side="left", padx=4)
 
         size = int(load_prefs().get("font_size", 10))
         self.chat_font = tkfont.Font(family="Malgun Gothic", size=size)
@@ -1118,7 +1126,9 @@ class ChatApp:
             target = self._work_chat
         # Tk 변수는 메인 스레드에서만 읽는다
         self._opts = {"stream": self.stream_var.get(), "system": self.system_prompt.get().strip(),
-                      "size": self.size_var.get().strip() or "1024x1024", "log": self.log_var.get()}
+                      "size": self.size_var.get().strip() or "1024x1024", "log": self.log_var.get(),
+                      "speed": xt.clamp_speed(self.speed_var.get()),
+                      "language": xt.STT_LANGS.get(self.stt_lang_var.get(), "")}
         attachment = self.attachment
         rec = {"model": model, "type": t, "prompt": text}
         if xmode:
@@ -1296,7 +1306,8 @@ class ChatApp:
             with self._http_client() as http:
                 http.headers.update({"Authorization": f"Bearer {key}"})
                 if mode == "tts":
-                    data = xt.tts(http, base, model, text, count)
+                    rec["speed"] = self._opts["speed"]
+                    data = xt.tts(http, base, model, text, count, self._opts["speed"])
                     path = self._save_output(data, "audio", ".wav", 0)
                     rec["files"] = [str(path)]
                     self.events.put(("media", (path, "audio")))
@@ -1305,7 +1316,7 @@ class ChatApp:
                 if mode == "stt":
                     p = Path(attachment)
                     md, extra = xt.stt(http, base, model, p.name, p.read_bytes(),
-                                       mimetypes.guess_type(p.name)[0] or "", count)
+                                       mimetypes.guess_type(p.name)[0] or "", count, self._opts["language"])
                 elif mode == "embed":
                     md, extra = xt.embed(http, base, model, text, count)
                 elif mode == "rerank":

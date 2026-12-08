@@ -21,6 +21,20 @@ MODES = {
     "rerank": ("리랭크", "첫 줄은 질문, 둘째 줄부터는 순위를 매길 문서를 한 줄에 하나씩 입력하세요."),
     "pii": ("개인정보 찾기·가리기", "개인정보(이름·전화·메일 등)를 찾을 글을 입력하세요."),
 }
+# 받아 적기 언어 (화면 표시 이름 → API 값, "" = 자동 감지)
+STT_LANGS = {"자동": "", "한국어": "ko", "영어": "en", "일본어": "ja", "중국어": "zh",
+             "프랑스어": "fr", "독일어": "de", "스페인어": "es"}
+SPEED_MIN, SPEED_MAX = 0.5, 2.0
+
+
+def clamp_speed(v) -> float:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 1.0
+    return round(min(SPEED_MAX, max(SPEED_MIN, v)), 2)
+
+
 AUDIO_EXTS = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".webm", ".aac", ".mp4")
 
 
@@ -61,28 +75,35 @@ def _cell(s: str, n: int = 80) -> str:
 
 
 # ------------------------------------------------------------------ 음성
-def tts(http: httpx.Client, base: str, model: str, text: str, count: Callable[[int], None]) -> bytes:
+def tts(http: httpx.Client, base: str, model: str, text: str, count: Callable[[int], None],
+        speed: float = 1.0) -> bytes:
     count(1)
     r = _check(http.post(f"{base.rstrip('/')}/audio/speech",
-                         json={"model": model, "input": text, "format": "wav"}, timeout=300))
+                         json={"model": model, "input": text, "format": "wav", "speed": clamp_speed(speed)},
+                         timeout=300))
     if not r.content:
         raise RuntimeError("응답에 음성이 없습니다.")
     return r.content
 
 
 def stt(http: httpx.Client, base: str, model: str, filename: str, data: bytes, mime: str,
-        count: Callable[[int], None]) -> tuple[str, dict]:
+        count: Callable[[int], None], language: str = "") -> tuple[str, dict]:
+    form = {"model": model, "response_format": "json"}
+    if language:
+        form["language"] = language
     count(1)
     r = _check(http.post(f"{base.rstrip('/')}/audio/transcriptions",
                          files={"file": (filename, data, mime or "application/octet-stream")},
-                         data={"model": model, "response_format": "json"}, timeout=900))
+                         data=form, timeout=900))
     j = r.json()
     text = (j.get("text") or "").strip()
     meta = j.get("gitc_stt") or {}
     dur = meta.get("duration_sec")
-    head = f"**받아 적은 글** ({filename}" + (f" · {dur:.1f}초" if isinstance(dur, (int, float)) else "") + ")"
+    lang_name = next((k for k, v in STT_LANGS.items() if v == language), language) if language else "자동"
+    head = (f"**받아 적은 글** ({filename}" + (f" · {dur:.1f}초" if isinstance(dur, (int, float)) else "")
+            + f" · 언어: {lang_name})")
     md = head + "\n\n" + (text if text else "_(알아들은 말이 없습니다)_")
-    return md, {"response": text, "duration_sec": dur}
+    return md, {"response": text, "duration_sec": dur, "language": language or "auto"}
 
 
 # ------------------------------------------------------------------ 임베딩

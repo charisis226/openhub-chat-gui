@@ -6,22 +6,32 @@
 (function () {
   const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-  function inline(src) {
-    // 코드 조각을 먼저 빼 두어 그 안의 기호가 서식으로 바뀌지 않게 한다
-    const codes = [];
-    let s = src.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-    s = esc(s);
-    s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,
-      (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"])/g,
-      (_, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  // 굵게·기울임 등 강조만 처리 (이미 이스케이프된 글자에만 쓴다. 태그 속성은 만들지 않음)
+  function emphasis(s) {
     s = s.replace(/\*\*\*([^*\n]+)\*\*\*/g, "<strong><em>$1</em></strong>");
     s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
     s = s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
     s = s.replace(/(^|[^*\w])\*([^*\s\n][^*\n]*)\*(?!\*)/g, "$1<em>$2</em>");
     s = s.replace(/(^|[^\w])_([^_\s\n][^_\n]*)_(?![\w])/g, "$1<em>$2</em>");
-    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+    return s;
+  }
+
+  const linkHtml = (url, labelHtml) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`;
+
+  function inline(src) {
+    // 보안: 코드·링크를 원래 글자 상태에서 먼저 '자리표시자'로 빼 두고, 남은 글자를 이스케이프한 뒤
+    // 마지막에 한 번만 HTML로 조립한다. 이미 만든 HTML 위에서 다시 바꾸기를 하지 않으므로
+    // 링크 주소가 속성 밖으로 새어 나가 이벤트 속성 등이 끼어드는 일이 없다.
+    const parts = [];
+    const hold = html => { parts.push(html); return `\u0000${parts.length - 1}\u0000`; };
+    let s = src.replace(/\u0000/g, "");
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${esc(c)}</code>`));
+    s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^()\s]+)\)/g, (_, t, u) => hold(linkHtml(u, emphasis(esc(t)))));
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<>()\u0000]+[^\s<>().,!?;:'"\u0000])/g, (_, pre, u) => pre + hold(linkHtml(u, esc(u))));
+    s = emphasis(esc(s));
+    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => parts[+i]);
   }
 
   const splitRow = line => {

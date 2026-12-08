@@ -138,17 +138,33 @@ class Handler(BaseHTTPRequestHandler):
         key, base, _ = settings(self.headers.get("X-API-Key", "").strip())
         return key, base
 
-    def check_origin(self) -> bool:
-        """다른 웹사이트가 이 로컬 서버를 몰래 호출하지 못하게 막는다."""
-        origin = self.headers.get("Origin")
-        host = self.headers.get("Host", "")
-        if origin and urlparse(origin).netloc != host:
-            self.send_json({"error": "허용되지 않은 출처입니다."}, 403)
+    def allowed_hosts(self) -> set[str]:
+        port = self.server.server_address[1]
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def check_request(self) -> bool:
+        """모든 요청(GET 포함)에서 확인한다.
+        - Host: 127.0.0.1/localhost 로 들어온 요청만 받는다. 다른 도메인 이름을 127.0.0.1로 돌려
+          붙는 공격(DNS 리바인딩)에서는 Host가 그 도메인이 되므로 여기서 막힌다.
+        - Origin: 있으면 같은 주소(http://127.0.0.1:포트 / http://localhost:포트)여야 한다.
+          다른 웹사이트가 몰래 보내는 요청을 막는다."""
+        hosts = self.allowed_hosts()
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in hosts:
+            self.send_json({"error": "허용되지 않은 주소로 접속했습니다. http://127.0.0.1 로 접속하세요."}, 403)
             return False
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            o = urlparse(origin.strip().lower())
+            if o.scheme != "http" or o.netloc not in hosts:
+                self.send_json({"error": "허용되지 않은 출처입니다."}, 403)
+                return False
         return True
 
     # -- GET
     def do_GET(self):
+        if not self.check_request():
+            return
         url = urlparse(self.path)
         p, qs = url.path, parse_qs(url.query)
         if p in ("/", "/index.html"):
@@ -179,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST
     def do_POST(self):
-        if not self.check_origin():
+        if not self.check_request():
             return
         p = urlparse(self.path).path
         try:
@@ -387,12 +403,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(result)
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """같은 포트에 서버가 두 개 붙지 않게 한다.
+    (기본값은 포트 재사용을 허용해서, Windows에서는 이미 켜진 서버와 같은 포트에 조용히 함께 붙어
+     요청이 어느 쪽으로 갈지 알 수 없게 된다.)"""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):  # Windows
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Open AI Service Hub 웹 버전")
     ap.add_argument("--port", type=int, default=8780)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    try:
+        srv = ExclusiveServer(("127.0.0.1", args.port), Handler)
+    except OSError:
+        print(f"포트 {args.port}을(를) 이미 다른 프로그램이 쓰고 있습니다.")
+        print("이미 켜 둔 웹 서버가 있다면 그 창에서 Ctrl+C로 끄거나, --port 로 다른 번호를 지정하세요.")
+        raise SystemExit(1)
     url = f"http://127.0.0.1:{args.port}"
     _, _, src = settings()
     print(f"Open AI Service Hub 웹 버전: {url}")

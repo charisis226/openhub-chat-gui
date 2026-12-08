@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open AI Service Hub · 웹</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --line: #e2e5ea; --text: #1f2328; --muted: #6b7280;
+    --accent: #1a5fb4; --accent-soft: #e8f0fb; --ok: #26a269; --warn: #c64600; --err: #c01c28;
+    --chat-size: 15px; --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; font-size: 14px;
+         color: var(--text); background: var(--bg); display: flex; flex-direction: column; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 10px; }
+  button:hover:not(:disabled) { background: #f0f2f5; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #164f96; }
+  button.ghost { border-color: transparent; background: transparent; }
+  input[type=text], input[type=password], select, textarea {
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; background: #fff; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; white-space: nowrap; }
+  header .spacer { flex: 1; }
+  .badge { padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+           font-size: 13px; white-space: nowrap; }
+  .badge.warn { background: #fff1e6; color: var(--warn); }
+  .badge.err { background: #fde8ea; color: var(--err); }
+  #keyState { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+
+  main { flex: 1; display: flex; min-height: 0; gap: 12px; padding: 12px; }
+  aside { width: 330px; min-width: 260px; display: flex; flex-direction: column; background: var(--panel);
+          border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+  aside .head { padding: 10px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+  aside .row { display: flex; gap: 6px; }
+  aside .row > input { flex: 1; min-width: 0; }
+  #modelList { flex: 1; overflow: auto; margin: 0; padding: 4px; list-style: none; }
+  #modelList li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  #modelList li:hover { background: #f3f5f8; }
+  #modelList li.sel { background: var(--accent-soft); }
+  #modelList .mid { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tbadge { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: #f0f2f5; white-space: nowrap; }
+  .info-btn { border: none; background: transparent; padding: 0 4px; color: var(--accent); font-size: 15px; }
+  #modelCount { padding: 6px 10px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+
+  section.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel);
+                 border: 1px solid var(--line); border-radius: var(--radius); min-height: 0; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .bar .grow { flex: 1; min-width: 120px; }
+  #modelInput { width: 240px; }
+  #modeText { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fontctl { display: inline-flex; align-items: center; gap: 4px; }
+  #fontSize { width: 44px; text-align: center; color: var(--muted); }
+  label.chk { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+  #chat { flex: 1; overflow: auto; padding: 16px; font-size: var(--chat-size); line-height: 1.6; }
+  .msg { margin-bottom: 18px; }
+  .msg .who { font-weight: bold; margin-bottom: 2px; display: flex; align-items: center; gap: 8px; }
+  .msg.user .who { color: var(--accent); }
+  .msg.bot .who { color: var(--ok); }
+  .msg .body { white-space: pre-wrap; word-break: break-word; }
+  .msg .tools button { font-size: 12px; padding: 1px 7px; color: var(--muted); }
+  .msg .err { color: var(--err); white-space: pre-wrap; }
+  .msg .note { color: var(--muted); font-size: .9em; }
+  .media { margin-top: 8px; display: inline-block; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }
+  .media img { max-width: min(480px, 100%); border-radius: 6px; display: block; cursor: zoom-in; }
+  .media video { max-width: min(560px, 100%); border-radius: 6px; display: block; }
+  .media .acts { display: flex; gap: 6px; margin-top: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .media a { color: var(--accent); }
+  .cursor::after { content: "▍"; animation: blink 1s steps(1) infinite; color: var(--muted); }
+  @keyframes blink { 50% { opacity: 0; } }
+  /* 답변 마크다운 */
+  .md { white-space: normal; }
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: .45em 0; }
+  .md h1, .md h2, .md h3, .md h4 { margin: .9em 0 .35em; line-height: 1.3; }
+  .md h1 { font-size: 1.45em; } .md h2 { font-size: 1.28em; } .md h3 { font-size: 1.12em; } .md h4 { font-size: 1em; }
+  .md h1, .md h2 { border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+  .md ul, .md ol { margin: .35em 0; padding-left: 1.6em; }
+  .md li { margin: .15em 0; }
+  .md li > ul, .md li > ol { margin: .1em 0; }
+  .md code { font-family: Consolas, "D2Coding", monospace; font-size: .9em; background: #eef1f5; color: #b31d28;
+             padding: .1em .35em; border-radius: 4px; }
+  .md .md-code { margin: .6em 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #f6f8fa; }
+  .md .md-code-head { display: flex; justify-content: space-between; align-items: center; padding: 3px 8px;
+                      font-size: 12px; color: var(--muted); background: #eef1f5; font-family: Consolas, monospace; }
+  .md .md-copy { font-size: 12px; padding: 0 8px; }
+  .md pre { margin: 0; padding: 10px 12px; overflow-x: auto; }
+  .md pre code { background: none; color: #24292f; padding: 0; font-size: .88em; white-space: pre; }
+  .md blockquote { margin: .5em 0; padding: .2em .9em; border-left: 4px solid #d0d7de; color: #57606a; background: #f8f9fb; }
+  .md hr { border: none; border-top: 1px solid var(--line); margin: .9em 0; }
+  .md .md-table { overflow-x: auto; margin: .6em 0; }
+  .md table { border-collapse: collapse; font-size: .95em; }
+  .md th, .md td { border: 1px solid var(--line); padding: 5px 10px; vertical-align: top; }
+  .md th { background: #f3f5f8; }
+  .md tbody tr:nth-child(even) td { background: #fafbfc; }
+  .md a { color: var(--accent); }
+  .md .md-task { color: var(--accent); }
+  .histDetail .md-view { flex: 1; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px;
+                         font-size: var(--chat-size); line-height: 1.55; background: #fcfcfd; }
+
+  /* 답변 진행 중 / 완료 표시 */
+  .pending { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: .92em;
+             background: #f3f5f8; border-radius: 999px; padding: 3px 12px 3px 8px; margin-top: 4px; }
+  .spinner { width: 14px; height: 14px; border: 2px solid #c9d3e0; border-top-color: var(--accent); border-radius: 50%;
+             animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .dots::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .finish { display: inline-block; margin-top: 6px; font-size: .85em; padding: 2px 10px; border-radius: 999px; }
+  .finish.ok { color: var(--ok); background: #e7f6ec; }
+  .finish.fail { color: var(--err); background: #fde8ea; }
+  #sendBtn .spinner { display: inline-block; vertical-align: -2px; margin-right: 4px; border-color: rgba(255,255,255,.4); border-top-color: #fff; }
+
+  .composer { border-top: 1px solid var(--line); padding: 8px 12px 10px; display: grid; gap: 6px; }
+  .composer .row { display: flex; gap: 8px; align-items: stretch; }
+  #prompt { flex: 1; resize: vertical; min-height: 72px; font-size: var(--chat-size); line-height: 1.5; }
+  #sendBtn { width: 110px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  #attName { color: var(--accent); font-size: 13px; }
+
+  footer { padding: 4px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); background: var(--panel);
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 모달 */
+  .modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .35); display: none; align-items: center; justify-content: center; z-index: 10; }
+  .modal.open { display: flex; }
+  .dialog { background: var(--panel); border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.2); padding: 18px 20px;
+            max-width: 92vw; max-height: 90vh; display: flex; flex-direction: column; }
+  .dialog h2 { margin: 0 0 4px; font-size: 18px; }
+  .dialog .sub { color: var(--muted); margin-bottom: 12px; }
+  .dialog .foot { display: flex; gap: 6px; margin-top: 14px; }
+  .dialog .foot .spacer { flex: 1; }
+  #infoDlg { width: 480px; }
+  #infoNote { color: var(--accent); margin-top: 10px; }
+  #histDlg { width: 1000px; height: 80vh; }
+  #histTable { flex: 2; overflow: auto; border: 1px solid var(--line); border-radius: 6px; min-height: 120px; }
+  #histTable table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+  #histTable th, #histTable td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left;
+                                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #histTable th { position: sticky; top: 0; background: #f8f9fb; }
+  #histTable tr { cursor: pointer; }
+  #histTable tbody tr:hover { background: #f3f5f8; }
+  #histTable tr.sel { background: var(--accent-soft); }
+  .histDetail { flex: 3; display: grid; grid-template-columns: 1fr 3fr; gap: 8px; margin-top: 8px; min-height: 0; }
+  .histDetail .box { display: flex; flex-direction: column; min-height: 0; }
+  .histDetail .box b { font-size: 13px; margin-bottom: 4px; }
+  .histDetail pre { flex: 1; margin: 0; overflow: auto; white-space: pre-wrap; word-break: break-word; border: 1px solid var(--line);
+                    border-radius: 6px; padding: 8px; font-family: inherit; font-size: var(--chat-size); line-height: 1.5; background: #fcfcfd; }
+  #lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 6px; }
+  .toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #1f2328; color: #fff;
+           padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.show { opacity: .92; }
+  @media (max-width: 860px) { main { flex-direction: column; } aside { width: auto; max-height: 38vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Open AI Service Hub</h1>
+  <span id="keyState"></span>
+  <span class="spacer"></span>
+  <span id="usage" class="badge" title="이 PC에서 보낸 추론 요청 수 (데스크톱 프로그램과 합산)">오늘 호출 - / 300</span>
+</header>
+
+<main>
+  <aside>
+    <div class="head">
+      <div class="row">
+        <button id="reloadModels" class="grow">모델 목록 새로고침</button>
+      </div>
+      <div class="row">
+        <select id="typeFilter"><option value="">전체 유형</option></select>
+        <input id="search" type="text" placeholder="모델 검색">
+      </div>
+      <div class="hint">클릭: 모델 선택 · ⓘ: 설명 보기</div>
+    </div>
+    <ul id="modelList"></ul>
+    <div id="modelCount">불러오는 중...</div>
+  </aside>
+
+  <section class="chat">
+    <div class="bar">
+      <b>모델</b>
+      <input id="modelInput" type="text" list="modelOptions" placeholder="모델 ID">
+      <datalist id="modelOptions"></datalist>
+      <button class="info-btn" id="modelInfoBtn" title="모델 설명">ⓘ</button>
+      <label class="chk" title="켜면 답변이 만들어지는 대로 글자가 바로바로 나타납니다"><input type="checkbox" id="stream" checked> 스트리밍</label>
+      <span id="modeText"></span>
+    </div>
+    <div class="bar">
+      <label class="chk"><input type="checkbox" id="logOn" checked> 대화 기록 저장</label>
+      <button id="histBtn">📜 대화 기록 보기</button>
+      <span class="grow"></span>
+      <span class="fontctl">글자 크기
+        <button id="fontDown" title="작게 (Ctrl -)">A-</button>
+        <span id="fontSize"></span>
+        <button id="fontUp" title="크게 (Ctrl +)">A+</button>
+      </span>
+      <button id="clearBtn">대화 지우기</button>
+    </div>
+    <div class="bar">
+      <span>시스템 프롬프트</span>
+      <input id="system" type="text" class="grow" placeholder="(선택) 예: 항상 한국어로 짧게 답해줘">
+      <span>이미지 크기</span>
+      <select id="imgSize">
+        <option>512x512</option><option>768x768</option><option selected>1024x1024</option>
+        <option>1024x768</option><option>768x1024</option><option>1280x720</option>
+      </select>
+    </div>
+
+    <div id="chat"></div>
+
+    <div class="composer">
+      <div class="row" style="align-items:center">
+        <button id="attachBtn">📎 이미지 첨부</button>
+        <input type="file" id="fileInput" accept="image/*" hidden>
+        <span id="attName"></span>
+        <button id="attClear" class="ghost" hidden>첨부 해제</button>
+      </div>
+      <div class="row">
+        <textarea id="prompt" placeholder="메시지를 입력하세요 (Ctrl+Enter로 보내기)"></textarea>
+        <button id="sendBtn" class="primary">보내기<br><small>Ctrl+Enter</small></button>
+      </div>
+      <div class="hint">Ctrl+↑/↓: 이전 프롬프트 불러오기 · 보낸 메시지의 📋/↩ 버튼으로 복사·재사용 · 이미지를 입력창에 붙여넣어도 첨부됩니다</div>
+    </div>
+  </section>
+</main>
+<footer id="status">준비</footer>
+
+<!-- 모델 설명 -->
+<div class="modal" id="infoModal">
+  <div class="dialog" id="infoDlg" role="dialog" aria-modal="true">
+    <h2 id="infoName"></h2>
+    <div class="sub" id="infoSub"></div>
+    <div id="infoDesc"></div>
+    <div id="infoNote"></div>
+    <div class="foot">
+      <a id="infoLink" target="_blank" rel="noopener"><button>웹 카탈로그에서 보기</button></a>
+      <span class="spacer"></span>
+      <button data-close>닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 대화 기록 -->
+<div class="modal" id="histModal">
+  <div class="dialog" id="histDlg" role="dialog" aria-modal="true">
+    <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px">
+      <h2 style="margin:0">대화 기록</h2>
+      <input id="histSearch" type="text" placeholder="프롬프트·답변·모델 검색" style="flex:1">
+    </div>
+    <div id="histTable"><table>
+      <colgroup><col style="width:150px"><col style="width:150px"><col style="width:26%"><col></colgroup>
+      <thead><tr><th>시간</th><th>모델</th><th>프롬프트</th><th>답변</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="histDetail">
+      <div class="box"><b>프롬프트</b><pre id="histPrompt"></pre></div>
+      <div class="box"><b>답변</b><div id="histAnswer" class="md md-view"></div></div>
+    </div>
+    <div class="foot">
+      <button id="hReuse">↩ 프롬프트 다시 쓰기</button>
+      <button id="hReuseModel">↩ 모델까지 함께</button>
+      <button id="hCopyP">📋 프롬프트 복사</button>
+      <button id="hCopyA">📋 답변 복사</button>
+      <span class="spacer"></span>
+      <button data-close>닫기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 이미지 크게 보기 -->
+<div class="modal" id="lightbox"><img alt=""></div>
+<div class="toast" id="toast"></div>
+
+<script src="/static/markdown.js"></script>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const state = {
+  models: [], byId: {}, history: [], busy: false, attachment: null,
+  promptHist: [], histPos: null, histEntries: [], histSel: null,
+};
+
+// ---------------------------------------------------------------- 공통
+function setStatus(t) { $("#status").textContent = t; }
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 1600); }
+async function copyText(t, msg = "복사했습니다.") {
+  try { await navigator.clipboard.writeText(t); }
+  catch { const ta = document.createElement("textarea"); ta.value = t; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  toast(msg);
+}
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+function showUsage(u) {
+  if (!u || u.used === undefined) return;
+  const el = $("#usage");
+  el.textContent = `오늘 호출 ${u.used} / ${u.limit}` + (u.serverRemaining != null ? `  (서버 기준 남음 ${u.serverRemaining})` : "");
+  el.className = "badge" + (u.used >= u.limit ? " err" : u.used >= u.limit * 0.8 ? " warn" : "");
+  state.usage = u;
+}
+const typeLabel = m => `${m.icon} ${m.typeName}`;
+
+// ---------------------------------------------------------------- 글자 크기
+const FONT_MIN = 11, FONT_MAX = 30;
+function setFont(px) {
+  px = Math.max(FONT_MIN, Math.min(FONT_MAX, px));
+  document.documentElement.style.setProperty("--chat-size", px + "px");
+  $("#fontSize").textContent = px + "px";
+  localStorage.setItem("chatFontSize", px);
+}
+const curFont = () => parseInt(localStorage.getItem("chatFontSize") || "15", 10);
+$("#fontUp").onclick = () => setFont(curFont() + 1);
+$("#fontDown").onclick = () => setFont(curFont() - 1);
+document.addEventListener("keydown", e => {
+  if (!e.ctrlKey) return;
+  if (e.key === "=" || e.key === "+") { e.preventDefault(); setFont(curFont() + 1); }
+  if (e.key === "-") { e.preventDefault(); setFont(curFont() - 1); }
+});
+$("#chat").addEventListener("wheel", e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault(); setFont(curFont() + (e.deltaY < 0 ? 1 : -1));
+}, { passive: false });
+setFont(curFont());
+
+// ---------------------------------------------------------------- 설정·모델
+async function loadConfig() {
+  const c = await api("/api/config");
+  state.catalogUrl = c.catalogUrl;
+  $("#keyState").textContent = c.hasKey ? `API 키: ${c.keySource}` : "⚠ API 키 없음 (.env / .env.local 에 OPENHUB_API_KEY)";
+  for (const [k, [icon, name]] of Object.entries(c.types)) {
+    $("#typeFilter").append(new Option(`${icon} ${name}`, k));
+  }
+  showUsage(c);
+}
+
+async function loadModels() {
+  $("#modelCount").textContent = "불러오는 중...";
+  $("#reloadModels").disabled = true;
+  try {
+    const { models } = await api("/api/models");
+    state.models = models;
+    state.byId = Object.fromEntries(models.map(m => [m.id.toLowerCase(), m]));
+    $("#modelOptions").innerHTML = "";
+    models.forEach(m => $("#modelOptions").append(new Option(`${m.icon} ${m.name}`, m.id)));
+    renderModels();
+    if (!$("#modelInput").value) {
+      const pref = models.find(m => m.id === "qwen3-coder") || models.find(m => ["chat", "code", "reason"].includes(m.type)) || models[0];
+      if (pref) selectModel(pref.id);
+    }
+    setStatus(`모델 ${models.length}개를 불러왔습니다.`);
+  } catch (e) {
+    $("#modelCount").textContent = "불러오기 실패";
+    setStatus(e.message);
+  } finally { $("#reloadModels").disabled = false; }
+}
+
+function modelOf(id) {
+  return state.byId[(id || "").trim().toLowerCase()] ||
+    { id, type: "other", icon: "❔", typeName: "기타", name: id, provider: "-", desc: "카탈로그에 설명이 없는 모델입니다.", note: "", mode: "chat", needsImage: false };
+}
+
+function renderModels() {
+  const q = $("#search").value.trim().toLowerCase(), tf = $("#typeFilter").value;
+  const list = $("#modelList"); list.innerHTML = "";
+  const cur = $("#modelInput").value.trim();
+  let n = 0;
+  for (const m of state.models) {
+    if (tf && m.type !== tf) continue;
+    if (q && !m.id.toLowerCase().includes(q) && !m.name.toLowerCase().includes(q)) continue;
+    const li = document.createElement("li");
+    if (m.id === cur) li.classList.add("sel");
+    li.title = `${m.name}\n${m.desc}`;
+    li.innerHTML = `<span class="mid"></span><span class="tbadge"></span><button class="info-btn" title="설명">ⓘ</button>`;
+    $(".mid", li).textContent = m.id;
+    $(".tbadge", li).textContent = typeLabel(m);
+    li.onclick = () => selectModel(m.id);
+    $(".info-btn", li).onclick = e => { e.stopPropagation(); selectModel(m.id); showInfo(m.id); };
+    list.append(li); n++;
+  }
+  $("#modelCount").textContent = `${n}개 / 전체 ${state.models.length}개`;
+}
+
+function selectModel(id) { $("#modelInput").value = id; onModelChange(); }
+function onModelChange() {
+  const id = $("#modelInput").value.trim(), m = modelOf(id);
+  const t = $("#modeText");
+  if (!id) t.textContent = "";
+  else if (m.mode === "image") t.textContent = `${typeLabel(m)} · 프롬프트 → 이미지 생성` + (m.needsImage ? " (원본 이미지 첨부 필요)" : "");
+  else if (m.mode === "video") t.textContent = `${typeLabel(m)} · 프롬프트 → 영상 생성 (수 분 소요)` + (m.needsImage ? " (기준 이미지 첨부 필요)" : "");
+  else if (m.mode === "chat") t.textContent = `${typeLabel(m)} · 채팅`;
+  else t.textContent = `${typeLabel(m)} · 이 화면에서는 미지원`;
+  t.title = t.textContent;
+  document.querySelectorAll("#modelList li").forEach(li => li.classList.toggle("sel", $(".mid", li).textContent === id));
+}
+$("#modelInput").addEventListener("input", onModelChange);
+$("#search").addEventListener("input", renderModels);
+$("#typeFilter").addEventListener("change", renderModels);
+$("#reloadModels").onclick = loadModels;
+
+// ---------------------------------------------------------------- 모달
+function openModal(id) { $("#" + id).classList.add("open"); }
+function closeModals() { document.querySelectorAll(".modal.open").forEach(m => m.classList.remove("open")); }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModals(); });
+document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => {
+  if (e.target === m || e.target.closest("[data-close]") || m.id === "lightbox") closeModals();
+}));
+
+function showInfo(id) {
+  id = (id || "").trim();
+  if (!id) return toast("모델을 먼저 선택하세요.");
+  const m = modelOf(id);
+  $("#infoName").textContent = m.name;
+  $("#infoSub").textContent = `${typeLabel(m)}  ·  ${m.provider}  ·  ID: ${m.id}`;
+  $("#infoDesc").textContent = m.desc;
+  $("#infoNote").textContent = m.note ? "※ " + m.note : "";
+  $("#infoLink").href = `${state.catalogUrl}/${encodeURIComponent(m.id)}`;
+  openModal("infoModal");
+}
+$("#modelInfoBtn").onclick = () => showInfo($("#modelInput").value);
+
+// ---------------------------------------------------------------- 첨부
+function setAttachment(file) {
+  if (!file || !file.type.startsWith("image/")) return toast("이미지 파일만 첨부할 수 있습니다.");
+  const fr = new FileReader();
+  fr.onload = () => {
+    state.attachment = { name: file.name || "pasted.png", dataUrl: fr.result };
+    $("#attName").textContent = "📎 " + state.attachment.name;
+    $("#attClear").hidden = false;
+  };
+  fr.readAsDataURL(file);
+}
+function clearAttachment() { state.attachment = null; $("#attName").textContent = ""; $("#attClear").hidden = true; $("#fileInput").value = ""; }
+$("#attachBtn").onclick = () => $("#fileInput").click();
+$("#fileInput").onchange = e => setAttachment(e.target.files[0]);
+$("#attClear").onclick = clearAttachment;
+$("#prompt").addEventListener("paste", e => {
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+  if (f) { e.preventDefault(); setAttachment(f); }
+});
+
+// ---------------------------------------------------------------- 채팅 화면
+function scrollDown() { const c = $("#chat"); c.scrollTop = c.scrollHeight; }
+function addUserMsg(text, model, attName) {
+  const el = document.createElement("div"); el.className = "msg user";
+  el.innerHTML = `<div class="who">나 <span class="tools"><button>📋 복사</button> <button>↩ 다시 쓰기</button></span></div><div class="body"></div>`;
+  $(".body", el).textContent = text + (attName ? `  [📎 ${attName}]` : "");
+  const [cp, re] = el.querySelectorAll(".tools button");
+  cp.onclick = () => copyText(text, "프롬프트를 복사했습니다.");
+  re.onclick = () => reuse(text, model);
+  $("#chat").append(el); scrollDown();
+}
+function addBotMsg(model) {
+  const el = document.createElement("div"); el.className = "msg bot";
+  el.innerHTML = `<div class="who"></div><div class="body cursor"></div>`;
+  $(".who", el).textContent = model;
+  $("#chat").append(el); scrollDown();
+  return el;
+}
+function botAddCopy(el, text) {
+  const tools = document.createElement("span"); tools.className = "tools";
+  tools.innerHTML = `<button>📋 답변 복사</button>`;
+  tools.firstChild.onclick = () => copyText(text, "답변을 복사했습니다.");
+  $(".who", el).append(tools);
+}
+function botNote(el, text) { const n = document.createElement("div"); n.className = "note"; n.textContent = text; el.append(n); scrollDown(); return n; }
+function botError(el, text) { $(".body", el).classList.remove("cursor"); const n = document.createElement("div"); n.className = "err"; n.textContent = text; el.append(n); scrollDown(); }
+function botMedia(el, f) {
+  const box = document.createElement("div"); box.className = "media";
+  if (f.kind === "image") {
+    const img = new Image(); img.src = f.url; img.alt = f.name;
+    img.onclick = () => { $("#lightbox img").src = f.url; openModal("lightbox"); };
+    img.onload = scrollDown;
+    box.append(img);
+  } else {
+    const v = document.createElement("video"); v.src = f.url; v.controls = true; v.preload = "metadata";
+    box.append(v);
+  }
+  const acts = document.createElement("div"); acts.className = "acts";
+  acts.innerHTML = `<span></span><a target="_blank" rel="noopener">새 탭에서 열기</a><a>💾 다운로드</a>`;
+  acts.children[0].textContent = f.name;
+  acts.children[1].href = f.url;
+  acts.children[2].href = f.download; acts.children[2].setAttribute("download", f.name);
+  box.append(acts);
+  el.append(box); scrollDown();
+}
+function reuse(text, model) {
+  $("#prompt").value = text;
+  if (model) selectModel(model);
+  $("#prompt").focus();
+  toast("입력창에 넣었습니다.");
+}
+$("#clearBtn").onclick = () => { if (state.busy) return; state.history = []; $("#chat").innerHTML = ""; setStatus("대화를 지웠습니다."); };
+
+// ---------------------------------------------------------------- 답변 진행 중 / 완료 표시
+const SEND_LABEL = $("#sendBtn").innerHTML;
+function turnStart(bot, model, kind) {
+  const msg = { image: "이미지를 만드는 중", video: "영상을 만드는 중" }[kind] || "답변을 기다리는 중";
+  const p = document.createElement("div"); p.className = "pending";
+  p.innerHTML = `<span class="spinner"></span><span class="dots"></span><span class="sec"></span>`;
+  p.children[1].textContent = msg;
+  bot.append(p); scrollDown();
+  $("#sendBtn").innerHTML = `<span class="spinner"></span>응답 중`;
+  const t = { bot, model, pending: p, start: performance.now(), msg };
+  t.timer = setInterval(() => {
+    const s = Math.floor((performance.now() - t.start) / 1000);
+    p.querySelector(".sec").textContent = `${s}초`;
+    setStatus(`⏳ ${model} · ${t.msg}... ${s}초`);
+  }, 250);
+  return t;
+}
+// 채팅은 첫 글자가 오면 대기 표시를 지운다 (그 뒤로는 글자가 늘어나는 것 자체가 진행 표시)
+function turnFirstChunk(t) { if (t.pending) { t.pending.remove(); t.pending = null; } }
+function turnEnd(t, ok) {
+  clearInterval(t.timer);
+  turnFirstChunk(t);
+  $("#sendBtn").innerHTML = SEND_LABEL;
+  const sec = ((performance.now() - t.start) / 1000).toFixed(1);
+  const time = new Date().toTimeString().slice(0, 8);  // HH:MM:SS
+  const f = document.createElement("div");
+  f.className = "finish " + (ok ? "ok" : "fail");
+  f.textContent = ok ? `✓ 답변 완료 · ${sec}초 · ${time}` : `✗ 실패 · ${sec}초 · ${time}`;
+  t.bot.append(f); scrollDown();
+  setStatus(ok ? `✓ ${t.model} 답변 완료 (${sec}초)` : `✗ ${t.model} 요청이 실패했습니다 (${sec}초)`);
+  // 다른 탭을 보고 있으면 탭 제목으로 알림
+  if (document.hidden) {
+    const orig = document.title;
+    document.title = (ok ? "✓ 답변 완료 · " : "✗ 실패 · ") + orig;
+    document.addEventListener("visibilitychange", () => { document.title = orig; }, { once: true });
+  }
+}
+
+// ---------------------------------------------------------------- 보내기
+function setBusy(b) { state.busy = b; $("#sendBtn").disabled = b; }
+
+async function send() {
+  if (state.busy) return;
+  const text = $("#prompt").value.trim(), modelId = $("#modelInput").value.trim();
+  if (!modelId) return toast("모델을 먼저 선택하세요.");
+  const m = modelOf(modelId);
+  if (m.mode === "none") return showInfo(modelId);
+  if (!text) return;
+  if (m.needsImage && !state.attachment) return toast(`${modelId} 모델은 기준 이미지를 첨부해야 합니다.`);
+  if (state.usage && state.usage.used >= state.usage.limit &&
+      !confirm(`오늘 이미 ${state.usage.used}번 호출했습니다 (한도 ${state.usage.limit}건). 그래도 보낼까요?`)) return;
+
+  const att = state.attachment, log = $("#logOn").checked;
+  $("#prompt").value = "";
+  rememberPrompt(text);
+  addUserMsg(text, modelId, att?.name);
+  const bot = addBotMsg(modelId);
+  setBusy(true);
+  const turn = turnStart(bot, modelId, m.mode);
+  let ok = true;
+  try {
+    if (m.mode === "image") await doImage(bot, modelId, text, att, log);
+    else if (m.mode === "video") await doVideo(bot, modelId, text, att, log, turn);
+    else ok = await doChat(bot, modelId, text, att, log, turn);
+  } catch (e) {
+    ok = false;
+    botError(bot, e.message);
+  } finally {
+    setBusy(false);
+    turnEnd(turn, ok);
+  }
+}
+
+// 스트리밍 중에도 마크다운으로 그리되, 화면 갱신 1번에 1회만 (긴 답변에서도 부드럽게)
+function drawMd(el, text, now = false) {
+  el.classList.add("md");
+  el._mdText = text;
+  if (now) { cancelAnimationFrame(el._mdRaf); el._mdRaf = 0; el.innerHTML = renderMarkdown(text); scrollDown(); return; }
+  if (el._mdRaf) return;
+  el._mdRaf = requestAnimationFrame(() => { el._mdRaf = 0; el.innerHTML = renderMarkdown(el._mdText); scrollDown(); });
+}
+// 코드 블록의 '코드 복사' 버튼 (채팅창·대화 기록 창 공통)
+document.addEventListener("click", e => {
+  const b = e.target.closest(".md-copy");
+  if (b) copyText(b.closest(".md-code").querySelector("pre").textContent, "코드를 복사했습니다.");
+});
+
+async function doChat(bot, model, text, att, log, turn) {
+  const body = { model, prompt: text, history: state.history, system: $("#system").value,
+                 stream: $("#stream").checked, attachment: att, log };
+  const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || `HTTP ${r.status}`); }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  const out = $(".body", bot);
+  let buf = "", reply = "", failed = false;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const ev = JSON.parse(line);
+      if (ev.t === "chunk") { turnFirstChunk(turn); reply += ev.v; drawMd(out, reply); }
+      else if (ev.t === "usage" || ev.t === "done") showUsage(ev);
+      else if (ev.t === "error") { failed = true; botError(bot, ev.v); setStatus(ev.v); }
+    }
+  }
+  out.classList.remove("cursor");
+  drawMd(out, reply, true);
+  if (!failed) {
+    state.history.push({ role: "user", content: text }, { role: "assistant", content: reply });
+    botAddCopy(bot, reply);
+  }
+  return !failed;
+}
+
+async function doImage(bot, model, text, att, log) {
+  $(".body", bot).classList.remove("cursor");
+  const note = botNote(bot, "이미지를 만드는 중입니다...");
+  try {
+    const d = await api("/api/image", { method: "POST", body: JSON.stringify({ model, prompt: text, size: $("#imgSize").value, attachment: att, log }) });
+    showUsage(d);
+    note.textContent = `이미지 ${d.files.length}개 생성 · outputs 폴더에 저장됨`;
+    d.files.forEach(f => botMedia(bot, f));
+    setStatus("이미지 생성 완료");
+  } catch (e) { note.remove(); api("/api/usage").then(showUsage).catch(() => {}); throw e; }
+}
+
+async function doVideo(bot, model, text, att, log, turn) {
+  $(".body", bot).classList.remove("cursor");
+  const start = await api("/api/video", { method: "POST", body: JSON.stringify({ model, prompt: text, attachment: att, log }) })
+    .catch(e => { api("/api/usage").then(showUsage).catch(() => {}); throw e; });
+  showUsage(start);
+  const note = botNote(bot, `영상 작업을 등록했습니다 (job: ${start.job_id}). 완료될 때까지 기다립니다...`);
+  while (true) {
+    await new Promise(r => setTimeout(r, 3000));
+    const s = await api(`/api/video/${encodeURIComponent(start.job_id)}`);
+    note.textContent = `영상 생성 중... 상태 ${s.status} · ${s.elapsed}초 경과`;
+    turn.msg = `영상을 만드는 중 (상태 ${s.status})`;
+    if (!s.done) { if (s.elapsed > 1800) throw new Error("30분이 지나도 완료되지 않아 기다리기를 멈췄습니다."); continue; }
+    if (s.error) throw new Error(s.error);
+    note.textContent = `영상 생성 완료 (${s.elapsed}초) · outputs 폴더에 저장됨`;
+    s.files.forEach(f => botMedia(bot, f));
+    if (!s.files.length) botNote(bot, "완료됐지만 결과 파일 위치를 찾지 못했습니다. 응답 원문:\n" + JSON.stringify(s.raw, null, 2).slice(0, 3000));
+    setStatus("영상 생성 완료");
+    return;
+  }
+}
+
+$("#sendBtn").onclick = send;
+$("#prompt").addEventListener("keydown", e => {
+  if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); send(); }
+  else if (e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); historyStep(e.key === "ArrowUp" ? -1 : 1); }
+});
+
+// ---------------------------------------------------------------- 프롬프트 기록 (Ctrl+↑/↓)
+function rememberPrompt(t) { state.promptHist = state.promptHist.filter(x => x !== t); state.promptHist.push(t); state.histPos = null; }
+function historyStep(step) {
+  const h = state.promptHist; if (!h.length) return;
+  if (state.histPos === null) state.histPos = h.length;
+  state.histPos = Math.max(0, Math.min(h.length, state.histPos + step));
+  $("#prompt").value = state.histPos < h.length ? h[state.histPos] : "";
+}
+
+// ---------------------------------------------------------------- 대화 기록 창
+function answerOf(e) {
+  if (e.response) return e.response;
+  const parts = [];
+  if (e.files?.length) parts.push("생성된 파일:\n" + e.files.join("\n"));
+  if (e.error) parts.push("오류: " + e.error);
+  return parts.join("\n\n");
+}
+function renderHist() {
+  const q = $("#histSearch").value.trim().toLowerCase(), tb = $("#histTable tbody");
+  tb.innerHTML = "";
+  state.histEntries.forEach((e, i) => {
+    const a = answerOf(e);
+    if (q && ![e.prompt, a, e.model || ""].some(x => x.toLowerCase().includes(q))) return;
+    const tr = document.createElement("tr");
+    for (const v of [(e.time || "").replace("T", " "), e.model || "", e.prompt, a]) {
+      const td = document.createElement("td"); td.textContent = v.replace(/\n/g, " ").slice(0, 300); tr.append(td);
+    }
+    tr.onclick = () => { tb.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel"); state.histSel = e;
+                         $("#histPrompt").textContent = e.prompt;
+                         if (e.response) $("#histAnswer").innerHTML = renderMarkdown(a); else $("#histAnswer").textContent = a; };
+    tr.ondblclick = () => { reuse(e.prompt); closeModals(); };
+    tb.append(tr);
+  });
+}
+$("#histBtn").onclick = async () => {
+  try {
+    const d = await api("/api/history");
+    state.histEntries = d.entries; state.histSel = null;
+    $("#histPrompt").textContent = ""; $("#histAnswer").textContent = "";
+    renderHist(); openModal("histModal"); $("#histSearch").focus();
+    if (!d.entries.length) setStatus("아직 저장된 대화 기록이 없습니다.");
+  } catch (e) { setStatus(e.message); }
+};
+$("#histSearch").addEventListener("input", renderHist);
+const needSel = f => () => state.histSel ? f(state.histSel) : toast("기록을 먼저 선택하세요.");
+$("#hReuse").onclick = needSel(e => { reuse(e.prompt); closeModals(); });
+$("#hReuseModel").onclick = needSel(e => { reuse(e.prompt, e.model); closeModals(); });
+$("#hCopyP").onclick = needSel(e => copyText(e.prompt, "프롬프트를 복사했습니다."));
+$("#hCopyA").onclick = needSel(e => copyText(answerOf(e), "답변을 복사했습니다."));
+
+// ---------------------------------------------------------------- 시작
+(async () => {
+  try { await loadConfig(); } catch (e) { setStatus("서버 연결 실패: " + e.message); }
+  loadModels();
+  api("/api/history?limit=200").then(d => { state.promptHist = d.entries.map(e => e.prompt).reverse(); }).catch(() => {});
+})();
+</script>
+</body>
+</html>

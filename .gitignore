@@ -1,0 +1,7 @@
+.env
+.env.local
+outputs/
+__pycache__/
+logs/
+usage.json
+prefs.json

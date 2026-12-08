@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import httpx
 from openai import OpenAI
 
+import extra_tools as xt
 import openhub_chat_gui as core
 
 WEB_DIR = core.APP_DIR / "web"
@@ -208,6 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.image(data)
         if p == "/api/video":
             return self.video_start(data)
+        if p == "/api/extra":
+            return self.extra(data)
         self.send_json({"error": "없는 주소입니다."}, 404)
 
     # ------------------------------------------------------------ 모델
@@ -222,11 +225,14 @@ class Handler(BaseHTTPRequestHandler):
         for m in ids:
             t, name, provider, desc, note = core.model_info(m)
             icon, tname = core.TYPES.get(t, core.TYPES["other"])
+            xmode = xt.mode_of(m, t)
             out.append({"id": m, "type": t, "icon": icon, "typeName": tname, "name": name,
                         "provider": provider, "desc": desc, "note": note,
                         "needsImage": m.lower() in ("qwen-image-edit", "wan2.2-i2v"),
-                        "mode": "image" if t == "image" else "video" if t == "video"
-                        else "chat" if t in core.CHAT_TYPES | {"safety"} else "none"})
+                        "mode": xmode or ("image" if t == "image" else "video" if t == "video"
+                                          else "chat" if t in core.CHAT_TYPES | {"safety"} else "none"),
+                        "modeName": xt.MODES[xmode][0] if xmode else "",
+                        "hint": xt.MODES[xmode][1] if xmode else ""})
         self.send_json({"models": out})
 
     # ------------------------------------------------------------ 채팅 (NDJSON 스트림)
@@ -323,6 +329,55 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             rec["error"] = str(e)
             self.send_json({"error": f"이미지 생성 실패: {e}", **usage_info()}, 502)
+        finally:
+            write_log(d.get("log", True), rec)
+
+    # ------------------------------------------------------------ 음성 / 임베딩 / 리랭크 / 개인정보
+    def extra(self, d: dict):
+        key, base = self.key_base()
+        if not key:
+            return self.send_json({"error": "API 키가 없습니다."}, 400)
+        model, prompt, att = d.get("model", ""), (d.get("prompt") or "").strip(), d.get("attachment")
+        mode = xt.mode_of(model, core.model_info(model)[0])
+        if not mode:
+            return self.send_json({"error": "이 모델은 음성·임베딩·리랭크·개인정보 모델이 아닙니다."}, 400)
+        rec = {"model": model, "type": core.model_info(model)[0], "mode": mode,
+               "prompt": prompt, "source": "web"}
+        try:
+            with http_client() as http:
+                http.headers.update({"Authorization": f"Bearer {key}"})
+                count = usage.add
+                if mode == "tts":
+                    if not prompt:
+                        raise ValueError("읽어 줄 글을 입력하세요.")
+                    path = save_output(xt.tts(http, base, model, prompt, count), "audio", ".wav", 0)
+                    rec["files"] = [str(path)]
+                    return self.send_json({"files": [file_entry(path, "audio")], **usage_info()})
+                if mode == "stt":
+                    if not att or not att.get("dataUrl"):
+                        raise ValueError("음성 파일을 첨부하세요.")
+                    raw, mime = data_url_to_bytes(att["dataUrl"])
+                    name = Path(att.get("name") or "audio.wav").name
+                    rec["attachment"] = name
+                    if not rec["prompt"]:
+                        rec["prompt"] = f"(음성 받아 적기: {name})"
+                    md, extra = xt.stt(http, base, model, name, raw, mime, count)
+                elif not prompt:
+                    raise ValueError(xt.MODES[mode][1])
+                elif mode == "embed":
+                    md, extra = xt.embed(http, base, model, prompt, count)
+                elif mode == "rerank":
+                    md, extra = xt.rerank(http, base, model, prompt, count)
+                else:
+                    md, extra = xt.pii(http, base, prompt, count)
+                rec.update(extra)
+                return self.send_json({"markdown": md, **usage_info()})
+        except ValueError as e:
+            rec["error"] = str(e)
+            return self.send_json({"error": str(e), **usage_info()}, 400)
+        except Exception as e:  # noqa: BLE001
+            rec["error"] = str(e)
+            return self.send_json({"error": f"{xt.MODES[mode][0]} 실패: {e}", **usage_info()}, 502)
         finally:
             write_log(d.get("log", True), rec)
 

@@ -27,6 +27,7 @@ from tkinter import font as tkfont
 import httpx
 from openai import OpenAI
 
+import extra_tools as xt
 from markdown_tk import MarkdownFonts, MarkdownRenderer
 
 try:
@@ -83,17 +84,17 @@ CATALOG = {
     "Wan2.2-T2V": ("video", "Wan 2.2 T2V (고품질·느림)", "Alibaba", "더 또렷한 영상을 만들되, 시간이 조금 더 걸릴 수 있습니다.", "글 → 영상, 작업(job) 완료까지 수 분 걸릴 수 있음"),
     "wan2.2-i2v": ("video", "Wan 2.2 I2V (기준이미지→장면)", "Alibaba", "기준 사진과 설명을 바탕으로 움직이는 장면을 만듭니다.", "기준 이미지를 첨부해야 합니다"),
     "LTX-2": ("video", "LTX-2", "Lightricks", "글 설명으로 짧은 영상을 만들고, 소리도 함께 넣을 수 있습니다.", "글 → 영상"),
-    "whisper-large-v3-turbo": ("audio", "Whisper Large V3 Turbo", "OpenAI", "말한 내용을 글로 빠르게 받아 적어 줍니다.", "이 프로그램에서는 아직 지원하지 않습니다."),
-    "cosyvoice3-0.5b": ("audio", "CosyVoice3 0.5B", "FunAudioLLM", "글을 자연스러운 목소리로 읽어 줍니다.", "이 프로그램에서는 아직 지원하지 않습니다."),
-    "melotts-ko": ("audio", "MeloTTS Ko", "MeloTTS", "글을 자연스러운 한국어 목소리로 읽어 줍니다.", "이 프로그램에서는 아직 지원하지 않습니다."),
-    "bge-m3": ("embed", "BGE-M3 Embedding", "BAAI", "글의 뜻을 숫자로 바꿔 비슷한 문서·문장을 찾아 줍니다.", "채팅용이 아닙니다."),
-    "nemotron-embed-8b": ("embed", "Nemotron Embed 8B", "Nemotron", "검색·추천에 쓰는 NVIDIA 임베딩 모델입니다.", "채팅용이 아닙니다."),
-    "qwen3-embedding-4b": ("embed", "Qwen3 Embedding 4B", "Qwen", "글이나 자료를 서로 비교·검색하기 쉽게 정리해 줍니다.", "채팅용이 아닙니다."),
-    "bge-reranker-v2-m3": ("rerank", "BGE Reranker v2-M3", "BAAI", "찾아 온 글 중 질문에 더 잘 맞는 것을 앞에 올려 줍니다.", "채팅용이 아닙니다."),
-    "bge-reranker-v2-m3-ko": ("rerank", "BGE Reranker V2 M3 Ko", "BAAI", "검색 결과 중 질문에 더 잘 맞는 것을 골라 줍니다.", "채팅용이 아닙니다."),
+    "whisper-large-v3-turbo": ("audio", "Whisper Large V3 Turbo", "OpenAI", "말한 내용을 글로 빠르게 받아 적어 줍니다.", "음성 파일을 첨부하고 보내면 글로 받아 적습니다."),
+    "cosyvoice3-0.5b": ("audio", "CosyVoice3 0.5B", "FunAudioLLM", "글을 자연스러운 목소리로 읽어 줍니다.", "글을 입력하고 보내면 음성(wav)을 만듭니다."),
+    "melotts-ko": ("audio", "MeloTTS Ko", "MeloTTS", "글을 자연스러운 한국어 목소리로 읽어 줍니다.", "글을 입력하고 보내면 음성(wav)을 만듭니다."),
+    "bge-m3": ("embed", "BGE-M3 Embedding", "BAAI", "글의 뜻을 숫자로 바꿔 비슷한 문서·문장을 찾아 줍니다.", "한 줄에 문장 하나씩 보내면 벡터 길이와 문장끼리의 유사도를 보여 줍니다."),
+    "nemotron-embed-8b": ("embed", "Nemotron Embed 8B", "Nemotron", "검색·추천에 쓰는 NVIDIA 임베딩 모델입니다.", "한 줄에 문장 하나씩 보내면 벡터 길이와 문장끼리의 유사도를 보여 줍니다."),
+    "qwen3-embedding-4b": ("embed", "Qwen3 Embedding 4B", "Qwen", "글이나 자료를 서로 비교·검색하기 쉽게 정리해 줍니다.", "한 줄에 문장 하나씩 보내면 벡터 길이와 문장끼리의 유사도를 보여 줍니다."),
+    "bge-reranker-v2-m3": ("rerank", "BGE Reranker v2-M3", "BAAI", "찾아 온 글 중 질문에 더 잘 맞는 것을 앞에 올려 줍니다.", "첫 줄은 질문, 다음 줄부터 문서를 넣으면 잘 맞는 순서로 정렬합니다."),
+    "bge-reranker-v2-m3-ko": ("rerank", "BGE Reranker V2 M3 Ko", "BAAI", "검색 결과 중 질문에 더 잘 맞는 것을 골라 줍니다.", "첫 줄은 질문, 다음 줄부터 문서를 넣으면 잘 맞는 순서로 정렬합니다."),
     "granite-guardian-3.1-8b": ("safety", "Granite Guardian 3.1 8B", "IBM", "대화 내용이 위험한지 살펴 안전한 이용을 돕습니다.", "채팅으로 보내면 위험 여부 판정이 돌아옵니다."),
     "nemotron-safety-4b": ("safety", "Nemotron Safety 4B", "Nemotron", "글이나 이미지가 위험한 내용인지 살펴봅니다. 콘텐츠 검사용.", "채팅으로 보내면 위험 여부 판정이 돌아옵니다."),
-    "pii-ko": ("safety", "PII Ko", "PII", "글 속 이름·연락처 같은 민감한 정보를 찾아 보호합니다.", ""),
+    "pii-ko": ("safety", "PII Ko", "PII", "글 속 이름·연락처 같은 민감한 정보를 찾아 보호합니다.", "글을 보내면 찾은 개인정보와 가린 글을 보여 줍니다 (호출 2건)."),
 }
 
 
@@ -557,7 +558,7 @@ class ChatApp:
 
         att = ttk.Frame(right)
         att.pack(fill="x", padx=6)
-        ttk.Button(att, text="📎 이미지 첨부", command=self.pick_attachment).pack(side="left")
+        ttk.Button(att, text="📎 파일 첨부", command=self.pick_attachment).pack(side="left")
         ttk.Button(att, text="첨부 해제", command=self.clear_attachment).pack(side="left", padx=4)
         self.att_label = ttk.Label(att, text="첨부 없음", foreground="gray")
         self.att_label.pack(side="left", padx=6)
@@ -607,6 +608,9 @@ class ChatApp:
             self.mode_label.configure(text=f"{type_label(t)} · 프롬프트 → 이미지 생성")
         elif t == "video":
             self.mode_label.configure(text=f"{type_label(t)} · 프롬프트 → 영상 생성(수 분 소요)")
+        elif xt.mode_of(self.model_var.get().strip(), t):
+            name, hint = xt.MODES[xt.mode_of(self.model_var.get().strip(), t)]
+            self.mode_label.configure(text=f"{type_label(t)} · {name} — {hint}")
         elif t in CHAT_TYPES:
             self.mode_label.configure(text=f"{type_label(t)} · 채팅")
         else:
@@ -676,11 +680,14 @@ class ChatApp:
     def _turn_start(self, model: str, kind: str):
         """프롬프트를 보낸 직후: 결과창에 대기 표시, 상태줄에 움직이는 표시 + 경과 시간."""
         self._turn = {"start": time.time(), "model": model, "kind": kind, "error": False, "frame": 0,
-                      "msg": {"image": "이미지 만드는 중", "video": "영상 만드는 중"}.get(kind, "답변 받는 중")}
+                      "msg": {"image": "이미지 만드는 중", "video": "영상 만드는 중", "tts": "음성 만드는 중",
+                              "stt": "받아 적는 중", "embed": "임베딩 계산 중", "rerank": "순위 매기는 중",
+                              "pii": "개인정보 찾는 중"}.get(kind, "답변 받는 중")}
         self.send_btn.configure(text="응답 중…")
         self.chat_view.mark_set("ans_start", "end-1c")
         self.chat_view.mark_gravity("ans_start", "left")
-        self._append({"image": "⏳ 이미지를 만드는 중…", "video": "⏳ 영상 작업을 등록하는 중…"}
+        self._append({"image": "⏳ 이미지를 만드는 중…", "video": "⏳ 영상 작업을 등록하는 중…",
+                      "tts": "⏳ 음성을 만드는 중…", "stt": "⏳ 음성을 받아 적는 중…"}
                      .get(kind, "⏳ 답변을 기다리는 중…"), "waiting")
         self._tick()
 
@@ -759,8 +766,10 @@ class ChatApp:
 
     def pick_attachment(self):
         path = filedialog.askopenfilename(
-            title="이미지 선택",
-            filetypes=[("이미지", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"), ("모든 파일", "*.*")])
+            title="첨부할 파일 선택 (이미지 또는 음성)",
+            filetypes=[("이미지·음성", "*.png *.jpg *.jpeg *.webp *.gif *.bmp " + " ".join("*" + e for e in xt.AUDIO_EXTS)),
+                       ("이미지", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
+                       ("음성", " ".join("*" + e for e in xt.AUDIO_EXTS)), ("모든 파일", "*.*")])
         if path:
             self.attachment = path
             self.att_label.configure(text=f"첨부: {Path(path).name}", foreground="#1a5fb4")
@@ -990,11 +999,13 @@ class ChatApp:
                 self._img_refs.append(photo)
                 self.chat_view.image_create("end", image=photo, padx=4, pady=4)
                 self.chat_view.insert("end", "\n")
+        elif kind == "audio":
+            self.chat_view.insert("end", "🔊 음성이 생성되었습니다.\n", "assistant")
         else:
             self.chat_view.insert("end", "🎬 영상이 생성되었습니다.\n", "assistant")
         self.chat_view.insert("end", f"{path.name}  ", "info")
         bar = ttk.Frame(self.chat_view)
-        ttk.Button(bar, text="▶ 재생" if kind == "video" else "🔍 크게 보기",
+        ttk.Button(bar, text="▶ 재생" if kind in ("video", "audio") else "🔍 크게 보기",
                    command=lambda: open_path(path)).pack(side="left")
         ttk.Button(bar, text="💾 다른 이름으로 저장",
                    command=lambda: self._save_as(path)).pack(side="left", padx=4)
@@ -1068,14 +1079,20 @@ class ChatApp:
             messagebox.showwarning("모델 선택", "먼저 모델을 선택하거나 입력하세요.")
             return
         t = model_info(model)[0]
-        if t not in CHAT_TYPES | {"image", "video", "safety"}:
+        xmode = xt.mode_of(model, t)
+        if not xmode and t not in CHAT_TYPES | {"image", "video", "safety"}:
             messagebox.showinfo("미지원 모델", f"{type_label(t)} 모델은 이 화면에서 대화/생성을 지원하지 않습니다.\nⓘ 버튼으로 설명을 확인하세요.")
             return
+        if xmode == "stt":
+            if not self.attachment or Path(self.attachment).suffix.lower() not in xt.AUDIO_EXTS:
+                messagebox.showwarning("음성 파일 필요", f"{model} 모델은 음성 파일을 받아 적습니다.\n'📎 파일 첨부'로 음성 파일({', '.join(xt.AUDIO_EXTS)})을 골라 주세요.")
+                return
+            text = text or f"(음성 받아 적기: {Path(self.attachment).name})"
         if not text:
             return
         needs_image = model.lower() in ("qwen-image-edit", "wan2.2-i2v")
         if needs_image and not self.attachment:
-            messagebox.showwarning("이미지 첨부 필요", f"{model} 모델은 기준 이미지를 첨부해야 합니다. '📎 이미지 첨부'를 눌러 주세요.")
+            messagebox.showwarning("이미지 첨부 필요", f"{model} 모델은 기준 이미지를 첨부해야 합니다. '📎 파일 첨부'를 눌러 주세요.")
             return
         used = self.usage.today()
         if used >= DAILY_LIMIT and not messagebox.askyesno(
@@ -1089,9 +1106,11 @@ class ChatApp:
         self._remember_prompt(text)
         self._append_user(text, model)
         self._append(f"{model}: ", "assistant")
-        self._turn_start(model, t if t in ("image", "video") else "chat")
+        self._turn_start(model, xmode or (t if t in ("image", "video") else "chat"))
 
-        if t == "image":
+        if xmode:
+            target = self._work_extra
+        elif t == "image":
             target = self._work_image
         elif t == "video":
             target = self._work_video
@@ -1102,6 +1121,10 @@ class ChatApp:
                       "size": self.size_var.get().strip() or "1024x1024", "log": self.log_var.get()}
         attachment = self.attachment
         rec = {"model": model, "type": t, "prompt": text}
+        if xmode:
+            rec["mode"] = xmode
+            if xmode != "stt":
+                attachment = None  # 음성 받아 적기 외에는 첨부를 쓰지 않는다
         if self._opts["system"] and target is self._work_chat:
             rec["system"] = self._opts["system"]
         if attachment:
@@ -1265,6 +1288,38 @@ class ChatApp:
         finally:
             self._finish(rec)
 
+    # -- 음성 / 임베딩 / 리랭크 / 개인정보
+    def _work_extra(self, key, base, model, text, attachment, rec):
+        mode = rec["mode"]
+        count = lambda n: [self._count_call() for _ in range(n)]  # noqa: E731
+        try:
+            with self._http_client() as http:
+                http.headers.update({"Authorization": f"Bearer {key}"})
+                if mode == "tts":
+                    data = xt.tts(http, base, model, text, count)
+                    path = self._save_output(data, "audio", ".wav", 0)
+                    rec["files"] = [str(path)]
+                    self.events.put(("media", (path, "audio")))
+                    self.events.put(("status", f"음성 저장 완료: {OUTPUT_DIR}"))
+                    return
+                if mode == "stt":
+                    p = Path(attachment)
+                    md, extra = xt.stt(http, base, model, p.name, p.read_bytes(),
+                                       mimetypes.guess_type(p.name)[0] or "", count)
+                elif mode == "embed":
+                    md, extra = xt.embed(http, base, model, text, count)
+                elif mode == "rerank":
+                    md, extra = xt.rerank(http, base, model, text, count)
+                else:
+                    md, extra = xt.pii(http, base, text, count)
+                rec.update(extra)
+                self.events.put(("answer", md))
+        except Exception as e:  # noqa: BLE001
+            rec["error"] = str(e)
+            self.events.put(("chat_error", f"{xt.MODES[mode][0]} 실패: {e}"))
+        finally:
+            self._finish(rec)
+
     def _download(self, url: str, key: str, base: str, http: httpx.Client | None = None) -> bytes:
         if url.startswith("data:"):
             return base64.b64decode(url.split(",", 1)[1])
@@ -1318,6 +1373,9 @@ class ChatApp:
                     self.messages.append(user_msg)
                     self.messages.append({"role": "assistant", "content": reply})
                     self._render_answer(reply)
+                elif kind == "answer":
+                    self._clear_waiting()
+                    self._render_answer(data)
                 elif kind == "media":
                     self._clear_waiting()
                     path, mkind = data
